@@ -1,36 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Premium Barbershop & Unisex Salon Platform
 
-## Getting Started
+A premium, custom-branded booking and business management platform for a Nigerian unisex barbershop and hair salon.
 
-First, run the development server:
+## Project status
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+**Preparation complete.** Implementation has not started. The first implementation milestone is `docs/specs/0001-project-foundation.md`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Approved stack
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- npm workspaces
+- Node.js 24.x
+- Next.js 16, React and TypeScript
+- Tailwind CSS 4 and shadcn/ui
+- NestJS 11 with Express adapter
+- MongoDB and Mongoose
+- Jest, Supertest and Playwright
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Product decisions
 
-## Learn More
+- Nigerian market; NGN; `Africa/Lagos`.
+- Custom-branded deployment for an individual business.
+- Guest booking plus optional customer accounts.
+- Manual or automatic booking confirmation, configurable by the business.
+- Optional deposits, configurable by business/service.
+- Premium, masculine-led but inclusive design.
+- Modular monolith with separate web and API applications.
 
-To learn more about Next.js, take a look at the following resources:
+## Documentation
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Start with `AGENTS.md`, then read:
+- `docs/product/product-overview.md`
+- `docs/product/business-requirements.md`
+- `docs/product/user-journeys.md`
+- `docs/architecture/system-architecture.md`
+- `docs/architecture/database-design.md`
+- `docs/architecture/api-contracts.md`
+- `docs/architecture/security.md`
+- `docs/specs/0001-project-foundation.md`
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Repository
 
-## Deploy on Vercel
+The project uses npm workspaces. Expected workspaces:
+- `apps/web`
+- `apps/api`
+- `packages/*`
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Implementation discipline
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Implement one numbered specification at a time. Run its checks, update documentation and report results before proceeding to the next specification.
+
+## Local setup
+
+Setup commands will be finalised during SPEC-0001 after the workspace manifests and application scaffolds have been created. Do not invent environment values; copy `.env.example` and fill in local values as documented.
