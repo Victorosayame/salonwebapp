@@ -86,6 +86,7 @@ salon-platform/
 - Use npm workspaces.
 - Root `package.json` must declare `apps/web`, `apps/api`, and `packages/*` workspaces as appropriate.
 - Use root scripts to provide predictable commands for development, linting, type-checking, testing and builds.
+- Use `npm run typecheck` for workspace TypeScript checks.
 - Keep frontend and backend dependencies in their respective workspace package manifests.
 - Do not create a shared package until there is a real shared contract or utility. The folder may contain a README explaining its intended future use.
 - Commit `package-lock.json`; do not commit `node_modules`, build output, secrets or local environment files.
@@ -291,3 +292,7 @@ The first approved implementation task is `docs/specs/0001-project-foundation.md
 Implement only the repository/workspace foundation, Next.js web scaffold, NestJS API scaffold, shared conventions, health endpoint, environment examples and setup documentation defined by that spec.
 
 Do not implement authentication, business management, booking, dashboard screens or database domain collections during SPEC-0001.
+
+## Context files
+
+- [backend/AGENTS.md](backend/AGENTS.md): NestJS API, MongoDB readiness, and backend test conventions.

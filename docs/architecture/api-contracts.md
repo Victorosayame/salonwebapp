@@ -1,55 +1,173 @@
 # API Contracts
 
+## Summary
+
+The REST API uses appointment resources for the booking lifecycle. Public and protected routes never accept `businessId` as authorization scope. The API returns integer kobo amounts, UTC timestamps, and stable error codes.
+
+These routes define the direction for later feature specifications. They do not authorize implementation outside the current numbered specification.
+
 ## Conventions
-- Base path: `/api/v1`.
-- JSON request/response.
-- ISO 8601 date-time values.
-- Validate params, query and body.
-- Use explicit response DTOs.
-- Paginate list endpoints.
-- Enforce business scope and roles on every protected route.
 
-## Public endpoints
+| Concern | Contract |
+|---|---|
+| Base path | `/api/v1` |
+| Body format | JSON |
+| Date values | ISO 8601 with an offset, returned as UTC |
+| Money | Integer kobo plus currency code |
+| Pagination | Opaque cursor plus bounded `limit`, default 25 and maximum 100 |
+| Business scope | Trusted server context only |
+| Validation | Route params, query values, and bodies |
+| Responses | Explicit DTOs, never raw Mongoose documents |
+| Errors | Stable `code`, safe `message`, and `requestId` |
+| Idempotency | `Idempotency-Key` header with at least 128 bits of randomness for retryable hold, appointment, and payment creates |
+| Guest appointment proof | `X-Appointment-Access-Token` header |
+| Hold proof | `X-Booking-Hold-Token` header |
+| Optimistic update | `If-Match` header carrying the current version tag |
+
+The user experience may use the word booking. The API and persistence resource is `appointment`.
+
+## Health endpoints
+
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/public/business` | Public salon profile/settings |
-| GET | `/public/services` | Active services |
-| GET | `/public/services/:slug` | Service detail |
-| GET | `/public/staff` | Active professionals |
-| GET | `/public/staff/:slug` | Professional detail |
-| GET | `/public/gallery` | Published gallery |
-| GET | `/public/availability` | Available time slots |
-| POST | `/public/bookings` | Create guest/account booking |
-| GET | `/public/bookings/:reference` | Limited booking lookup through secure verification |
+| `GET` | `/health/live` | Process liveness with no dependency claim |
+| `GET` | `/health/ready` | MongoDB ping and successful startup transaction probe state |
+| `GET` | `/health` | Compatibility alias for readiness |
 
-## Auth endpoints
+## Business context
+
+Public requests resolve `DEFAULT_BUSINESS_SLUG` from server only configuration through the unique business slug index. Protected requests resolve the business from the active authenticated membership. A body, query value, or arbitrary header named `businessId` cannot grant access. Hostname mapping belongs to a future multi salon increment.
+
+## List and cursor contract
+
+List endpoints use a stable resource sort plus `_id` as the final tie breaker. The cursor is an opaque base64url value that encodes the last sort values and is validated by the server. Clients must not construct or edit it. Invalid cursors return `400 INVALID_CURSOR`.
+
+Appointment lists sort by `startAt` then `_id`. Payment and notification lists sort by `createdAt` then `_id`. Public reviews sort by `publishedAt` then `_id`. Public availability accepts at most 31 local dates and may apply the smaller business booking horizon.
+
+## Public catalogue endpoints
+
 | Method | Route | Purpose |
 |---|---|---|
-| POST | `/auth/login` | Admin login |
-| POST | `/auth/logout` | Revoke current session |
-| GET | `/auth/me` | Current user |
-| POST | `/auth/forgot-password` | Request recovery |
-| POST | `/auth/reset-password` | Reset with one-time token |
+| `GET` | `/public/business` | Public salon profile and safe settings |
+| `GET` | `/public/services` | Active services with category and public price |
+| `GET` | `/public/services/:slug` | Active service detail |
+| `GET` | `/public/staff` | Active public staff profiles |
+| `GET` | `/public/staff/:slug` | Public staff detail and eligible services |
+| `GET` | `/public/gallery` | Published gallery items from the later public website scope |
 
-## Admin endpoints
+## Availability and appointment endpoints
+
+| Method | Route | Key input | Key output | Key errors |
+|---|---|---|---|---|
+| `GET` | `/public/availability` | Service ids, local date range up to 31 days, optional staff profile id | Available UTC starts, local labels, timezone | `400 INVALID_DATE_RANGE`, `404`, `422` |
+| `POST` | `/public/appointment-holds` | `Idempotency-Key`, service ids, staff profile id, start | Reservation id, signed hold token, expiry | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
+| `DELETE` | `/public/appointment-holds/:reservationId` | `X-Booking-Hold-Token` | Release acknowledgement | `401 INVALID_HOLD_TOKEN`, `404` |
+| `POST` | `/public/appointments` | `Idempotency-Key`, signed hold token or direct booking data, customer contact | Reference, signed guest token, status, totals, deposit requirement | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
+| `GET` | `/public/appointments/:reference` | `X-Appointment-Access-Token` or authenticated ownership | Limited appointment status | `401 INVALID_APPOINTMENT_TOKEN`, `404` |
+
+Availability is advisory. The create or hold operation owns the conflict decision through the unique slot reservation index.
+
+Guest contact requires name and phone. Email is optional. A guest appointment does not create a user. Creation returns a signed guest access token. Its payload uses the appointment id, business id, access version, and expiry. Guest access expires 30 days after appointment end. Revocation increases the stored version. Idempotent replay reissues only the active, unexpired original grant. Treat the guest `Idempotency-Key` as a private credential and redact it at every boundary.
+
+## Authentication endpoints
+
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/admin/appointments` | List appointments |
-| GET | `/admin/appointments/:id` | Appointment detail |
-| POST | `/admin/appointments` | Create walk-in/admin booking |
-| PATCH | `/admin/appointments/:id/status` | Valid status transition |
-| PATCH | `/admin/appointments/:id/reschedule` | Reschedule |
-| GET/POST | `/admin/services` | List/create services |
-| PATCH/DELETE | `/admin/services/:id` | Update/deactivate service |
-| GET/POST | `/admin/staff` | List/create staff |
-| PATCH | `/admin/staff/:id` | Update staff |
-| GET | `/admin/customers` | List/search customers |
-| GET | `/admin/customers/:id` | Customer history |
-| GET/POST | `/admin/payments` | List/record payment |
-| GET | `/admin/analytics/overview` | Dashboard metrics |
-| PATCH | `/admin/business/settings` | Business configuration |
+| `POST` | `/auth/login` | Authenticate an administrative or customer identity |
+| `POST` | `/auth/logout` | Revoke the current session |
+| `GET` | `/auth/me` | Return the current user and active memberships |
+| `POST` | `/auth/forgot-password` | Request recovery |
+| `POST` | `/auth/reset-password` | Reset with a one time token |
+
+The full session contract belongs to SPEC 0003.
+
+## Administrative endpoints
+
+| Method | Route | Minimum role | Purpose |
+|---|---|---|---|
+| `GET` | `/admin/appointments` | Staff with permission | List scoped appointments |
+| `GET` | `/admin/appointments/:id` | Staff with permission | Appointment detail |
+| `POST` | `/admin/appointments` | Receptionist | Create staff entered or walk in appointment |
+| `PATCH` | `/admin/appointments/:id/status` | Role allowed for target transition | Apply a valid state transition |
+| `PATCH` | `/admin/appointments/:id/reschedule` | Receptionist | Atomically move reserved slots |
+| `GET` | `/admin/business` | Manager | Business detail |
+| `PATCH` | `/admin/business/settings` | Owner or permitted manager | Update allowed settings |
+| `GET` | `/admin/memberships` | Manager | List business memberships |
+| `POST` | `/admin/memberships` | Owner or permitted manager | Invite or attach a user |
+| `PATCH` | `/admin/memberships/:id` | Owner or permitted manager | Change roles or membership status |
+| `GET` | `/admin/services` | Manager | List active and inactive services |
+| `POST` | `/admin/services` | Manager | Create a service |
+| `PATCH` | `/admin/services/:id` | Manager | Update or deactivate a service |
+| `GET` | `/admin/staff` | Manager | List staff profiles |
+| `POST` | `/admin/staff` | Manager | Create a staff profile |
+| `PATCH` | `/admin/staff/:id` | Manager | Update or deactivate a staff profile |
+| `GET` | `/admin/staff/:id/schedule` | Staff with permission | Read a schedule |
+| `PUT` | `/admin/staff/:id/schedule` | Manager | Replace a validated schedule using `If-Match: "schedule-<version>"` |
+| `GET` | `/admin/customers` | Receptionist | Aggregate registered and guest customer history |
+| `GET` | `/admin/payments` | Manager | List payment records |
+| `POST` | `/admin/payments` | Receptionist | Record a verified manual payment |
+| `POST` | `/admin/payments/:id/refunds` | Owner or permitted manager | Record or request a refund |
+| `PATCH` | `/admin/reviews/:id/status` | Manager | Moderate a review |
+| `GET` | `/admin/notifications` | Manager | Inspect delivery state |
+| `GET` | `/admin/analytics/overview` | Manager | Business metrics from successful payments and appointments |
+
+Exact role permissions remain server side policy decisions in the owning specification. `businessId` is never an endpoint input for these routes.
+
+`GET /admin/customers` is a later aggregate view over registered users and normalized appointment contact snapshots. It is not implemented by SPEC 0010 through SPEC 0013 and does not imply a `customers` collection.
+
+## Write DTO contracts
+
+| Action | Required input | Success output | Key errors |
+|---|---|---|---|
+| Create hold | `Idempotency-Key`; ordered `serviceIds`; `staffProfileId`; ISO start with offset | `reservationId`; signed hold token; `expiresAt`; occupied interval | `400`, `404`, `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
+| Create appointment | `Idempotency-Key`; customer name and phone; optional email; either direct service, staff, and start input or hold token header | `id`; `reference`; signed guest token for guest; status; service snapshots; totals; deposit requirement | `400`, `401`, `404`, `409`, `422`, `429`, `503` |
+| Change status | `If-Match: "appointment-<eventVersion>"`; target status; controlled reason when required | New status; event id; event version; `updatedAt` | `403`, `404`, `409 APPOINTMENT_VERSION_CONFLICT`, `409 INVALID_APPOINTMENT_TRANSITION`, `422` |
+| Reschedule | `If-Match: "appointment-<eventVersion>"`; new staff id or start; controlled override reason when used | Updated interval; staff snapshot; event id; event version | `403`, `404`, `409 BOOKING_SLOT_UNAVAILABLE`, `409 APPOINTMENT_VERSION_CONFLICT`, `422` |
+| Replace schedule | `If-Match`; timezone; weekly rules; breaks; exceptions; effective local date | New version; normalized schedule | `400`, `403`, `404`, `409 SCHEDULE_VERSION_CONFLICT`, `409 SCHEDULE_HAS_FUTURE_APPOINTMENTS`, `422` |
+| Record manual payment | `Idempotency-Key`; appointment id; kind; integer amount kobo; method; optional safe note | Payment id; status; appointment paid, refunded, and balance totals | `403`, `404`, `409 IDEMPOTENCY_CONFLICT`, `409 PAYMENT_BALANCE_CONFLICT`, `422` |
+| Record refund | `Idempotency-Key`; original payment id; integer amount kobo; controlled reason | Refund id; status; remaining refundable amount; appointment balance | `403`, `404`, `409 REFUND_AMOUNT_CONFLICT`, `422` |
+| Submit review | Appointment reference; signed guest token header or authenticated ownership; integer rating; plain text comment | Review id and `PENDING` status | `401`, `404`, `409 REVIEW_ALREADY_EXISTS`, `422`, `429` |
+| Moderate review | Target status; controlled reason for hidden or rejected | Review id; status; publication time when published | `403`, `404`, `409 REVIEW_STATE_CONFLICT`, `422` |
+
+Canonical request normalization occurs before idempotency fingerprinting. Strings are trimmed, email is lowercase, phone is E.164, ObjectIds use lowercase hexadecimal, timestamps use UTC ISO form, and service order remains significant.
+
+## Review endpoints
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/public/reviews` | Submit one verified review for a completed appointment |
+| `GET` | `/public/reviews` | List published reviews with safe public fields |
+
+Review submission requires authenticated appointment ownership or the valid signed guest appointment access token. A reference alone is insufficient.
+
+## Payment provider endpoints
+
+Provider routes are added only after a gateway is approved.
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/payments/provider/initialize` | Create a server controlled payment attempt |
+| `POST` | `/payments/provider/webhook` | Verify signature and process an idempotent provider event |
+
+The browser redirect is never proof of payment. The API marks a gateway payment successful only after server verification.
+
+## Appointment response values
+
+| Value | Source |
+|---|---|
+| Reference | Random server generated appointment value |
+| Business timezone | Business record, copied to appointment snapshot |
+| Service name, duration, buffer, and price | Current service records, copied during creation |
+| Staff display name | Current staff profile, copied during creation |
+| Appointment start and end | Requested start, ordered service durations, and each internal transition as the larger adjacent buffer |
+| Occupied interval | Appointment interval plus the first before buffer and final after buffer |
+| Subtotal | Sum of service snapshot prices using integer arithmetic |
+| Deposit required | Service override or business default, calculated in integer kobo |
+| Status | Confirmation mode and required verified deposit condition, optional deposits never block confirmation |
+| Payment total | Materialized successful charge total less successful refunds, reconciled from ledger rows |
 
 ## Error shape
+
 ```json
 {
   "statusCode": 409,
@@ -59,4 +177,22 @@
 }
 ```
 
-Use `409` for slot conflicts, `401` for unauthenticated requests and `403` for insufficient permission. Do not expose booking information through a guessable reference alone.
+Common status rules:
+
+1. `400` for malformed input.
+2. `401` for missing or invalid authentication.
+3. `403` for an authenticated actor without permission.
+4. `404` when the scoped resource is absent or must be hidden.
+5. `409` for slot, idempotency, or state conflicts.
+6. `422` for valid JSON that breaks a business rule.
+7. `429` for public booking, review, login, or recovery rate limits.
+8. `503` when a required dependency is unavailable.
+
+## Security requirements
+
+1. Rate limit public hold, appointment, review, login, and recovery routes.
+2. Protect cookie authenticated writes against CSRF.
+3. Do not log contact details, tokens, provider secrets, or payment credentials.
+4. Return public catalogue projections only.
+5. Enforce business scope in guards and again in persistence queries.
+6. Use constant shape not found responses where lookup details could expose customer data.

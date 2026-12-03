@@ -1,0 +1,372 @@
+# SPEC 0012: Appointment Engine and Slot Reservations
+
+**Date:** 2026-11-30
+**Status:** Ready for implementation
+**Architecture decision:** Accepted
+**Depends on:** SPEC 0002, SPEC 0010, and SPEC 0011
+
+## Summary
+
+Create guest, account, staff entered, and walk in appointments without double booking a professional. Every occupied 15 minute interval becomes a slot reservation. Appointment and reservation changes run inside MongoDB transactions, and the unique slot index decides concurrent conflicts.
+
+## Objective
+
+Implement an appointment lifecycle and database enforced reservation model that remains correct during simultaneous booking, cancellation, rescheduling, temporary hold, and retry requests.
+
+## Scope
+
+1. `appointments` and `slotReservations` schemas.
+2. Guest and registered customer appointments.
+3. Online, staff entered, and walk in sources.
+4. One or more ordered services per appointment.
+5. Manual and automatic confirmation.
+6. Optional and required deposit states.
+7. Temporary holds, creation, cancellation, rescheduling, no show, and completion.
+8. Immutable service, staff, timezone, price, duration, buffer, and deposit snapshots.
+9. Fixed 15 minute reservation intervals.
+10. Idempotency and transaction retry behavior.
+
+## Non goals
+
+1. No variable slot interval.
+2. No group appointments or parallel service resources.
+3. No room, chair, or equipment capacity model.
+4. No waitlist.
+5. No recurring appointments.
+6. No automated payment gateway success handling.
+7. No automated WhatsApp messaging.
+8. No customer initiated reschedule or cancellation policy beyond the backend contract.
+
+## Data models
+
+### Appointment
+
+| Field | Type | Required | Validation |
+|---|---|---|---|
+| `_id` | ObjectId | yes | Generated |
+| `businessId` | ObjectId | yes | Existing active business |
+| `reference` | string | yes | Random, nonsequential, public safe identifier |
+| `idempotencyKey` | string or null | conditional | Required for public and retryable creates |
+| `idempotencyFingerprint` | string or null | conditional | SHA 256 of normalized create input |
+| `source` | enum | yes | `ONLINE`, `STAFF`, or `WALK_IN` |
+| `overrideReasonCode` | string or null | conditional | Required when an authorized staff source bypasses public notice or horizon rules |
+| `customerUserId` | ObjectId or null | no | Same business customer membership when present |
+| `customerSnapshot` | object | yes | Name, phone E164, optional normalized email |
+| `guestAccessVersion` | integer or null | conditional | Required for guest access and increased for revocation |
+| `guestAccessExpiresAt` | Date or null | conditional | Required for guest access, 30 days after appointment end |
+| `staffProfileId` | ObjectId | yes | Active and eligible staff profile |
+| `staffSnapshot` | object | yes | Display name |
+| `services` | array | yes | Nonempty ordered service snapshots |
+| `startAt` | Date | yes | UTC service start |
+| `endAt` | Date | yes | UTC service end |
+| `occupiedStartAt` | Date | yes | UTC start including first buffer |
+| `occupiedEndAt` | Date | yes | UTC end including final buffer |
+| `timezone` | string | yes | Business timezone snapshot |
+| `status` | enum | yes | Current lifecycle state |
+| `confirmationModeSnapshot` | enum | yes | `MANUAL` or `AUTOMATIC` |
+| `subtotalKobo` | integer | yes | Sum of snapshot prices |
+| `depositPolicySnapshot` | object | yes | Mode, amount type, source, and value |
+| `depositRequiredKobo` | integer | yes | Calculated integer amount |
+| `paidKobo` | integer | yes | Successful charge total, starts at zero |
+| `refundedKobo` | integer | yes | Successful refund total, starts at zero |
+| `paymentVersion` | integer | yes | Starts at zero and increases with financial writes |
+| `currency` | string | yes | `NGN` |
+| `eventVersion` | integer | yes | Monotonic lifecycle event version |
+| `statusHistory` | array | yes | Event id, version, status, time, actor type, actor id, and reason code |
+| `scheduleHistory` | array | yes | Event id, version, prior staff, interval, and changed time |
+| `cancelledAt` | Date or null | no | Required for cancelled state |
+| `cancellationReasonCode` | string or null | no | Controlled code |
+| `createdByUserId` | ObjectId or null | no | Null for unauthenticated public booking |
+| `updatedByUserId` | ObjectId or null | no | Last authenticated actor when present |
+| `createdAt` | Date | yes | UTC timestamp |
+| `updatedAt` | Date | yes | UTC timestamp |
+
+Each service snapshot contains `serviceId`, `name`, `priceKobo`, `durationMinutes`, `bufferBeforeMinutes`, `bufferAfterMinutes`, `categoryName`, and sequence. Snapshot values are immutable after creation.
+
+### Slot reservation
+
+| Field | Type | Required | Validation |
+|---|---|---|---|
+| `_id` | ObjectId | yes | Generated |
+| `businessId` | ObjectId | yes | Appointment business |
+| `staffProfileId` | ObjectId | yes | Appointment staff |
+| `slotStartAt` | Date | yes | UTC instant aligned to a 15 minute boundary |
+| `reservationId` | string | yes | Random value shared by one reservation group |
+| `state` | enum | yes | `HOLD` or `BOOKED` |
+| `appointmentId` | ObjectId or null | conditional | Required for `BOOKED`, null for `HOLD` |
+| `holdIdempotencyKey` | string or null | conditional | Required for a public hold |
+| `holdRequestFingerprint` | string or null | conditional | Hash of normalized service, staff, start, and occupied slot input |
+| `holdTokenVersion` | integer or null | conditional | Required for a signed hold token |
+| `isHoldAnchor` | boolean | yes | True only on the earliest slot in a hold group |
+| `expiresAt` | Date or null | conditional | Required for `HOLD`, null for `BOOKED` |
+| `createdAt` | Date | yes | UTC timestamp |
+| `updatedAt` | Date | yes | UTC timestamp |
+
+## Relationships
+
+1. One appointment belongs to one business and one staff profile.
+2. One appointment contains one or more service snapshots.
+3. One appointment owns many booked slot reservations through `appointmentId` and `reservationId`.
+4. One temporary hold owns many hold slot reservations through `reservationId`.
+5. One appointment may link to one registered user or contain only a guest contact snapshot.
+6. Payment records link to an appointment in SPEC 0013.
+7. Review records may link to a completed appointment in SPEC 0013.
+
+## Indexes
+
+### Appointments
+
+1. Unique `{ businessId: 1, reference: 1 }`.
+2. Partial unique `{ businessId: 1, idempotencyKey: 1 }` where the key is a string.
+3. `{ businessId: 1, staffProfileId: 1, startAt: 1, status: 1 }`.
+4. `{ businessId: 1, status: 1, startAt: 1 }`.
+5. `{ businessId: 1, customerUserId: 1, startAt: -1 }`.
+6. `{ businessId: 1, "customerSnapshot.phoneE164": 1, startAt: -1 }`.
+
+### Slot reservations
+
+1. Unique `{ businessId: 1, staffProfileId: 1, slotStartAt: 1 }`.
+2. `{ businessId: 1, reservationId: 1 }`.
+3. `{ businessId: 1, appointmentId: 1 }`.
+4. TTL `{ expiresAt: 1 }` with `expireAfterSeconds: 0`.
+5. Unique partial `{ businessId: 1, holdIdempotencyKey: 1 }` where `isHoldAnchor` is true and the key exists.
+
+The appointment interval index supports schedules and search. It does not prevent interval overlap.
+
+## Validation rules
+
+1. Every business, staff, service, and optional user reference belongs to the same business.
+2. Staff must be active and eligible for every selected service.
+3. Selected services are ordered and nonempty.
+4. Service durations and buffers align to 15 minutes.
+5. Appointment and occupied boundaries align to 15 minutes.
+6. Appointment time must fall inside the resolved business and staff schedule. The transaction rechecks the expected schedule version and conditionally increments its reservation fence.
+7. Booking notice, horizon, and cancellation rules use the appointment timezone snapshot.
+8. `subtotalKobo` equals the sum of snapshot prices.
+9. Deposit amount uses the service override or business default and integer arithmetic.
+10. Guest name and phone are required. Email is optional.
+11. A public reference alone cannot read an appointment.
+12. A guest access token is HMAC signed from business id, appointment id, access version, and expiry. It is required with the reference for guest lookup or review and expires 30 days after appointment end.
+13. A hold token is HMAC signed from business id, reservation id, fingerprint, version, and expiry. It is sent only in a header.
+14. All slots from `occupiedStartAt` inclusive to `occupiedEndAt` exclusive are reserved.
+15. History entries are append only.
+16. The client generates public idempotency keys from at least 128 random bits and sends at most 128 characters. Validate the encoding and decoded length. For unauthenticated create retries this key is a private replay credential. Redact it from logs and persist only a server derived digest. For authenticated requests, include the authenticated actor and operation in the scope of the stored key so only that actor can replay it.
+
+For multiple services, resolve each service policy from its override or the business default. The appointment policy is `REQUIRED` when any service is required, `OPTIONAL` when none is required and at least one is optional, and `NONE` otherwise. `depositRequiredKobo` is the sum of required service deposit amounts. Each percentage amount is calculated from that service price.
+
+Optional deposits never block automatic confirmation. Authorized `STAFF` and `WALK_IN` sources may bypass public notice and booking horizon rules only with a controlled override reason. They never bypass business hours, staff schedule, service eligibility, or slot conflict rules.
+
+## Appointment lifecycle
+
+| Current state | Allowed next state | Trigger |
+|---|---|---|
+| New request | `PENDING` | Manual confirmation with no unmet required deposit |
+| New request | `PENDING_PAYMENT` | Required deposit is not yet verified |
+| New request | `CONFIRMED` | Automatic confirmation and every required deposit condition satisfied |
+| `PENDING` | `CONFIRMED` | Authorized confirmation |
+| `PENDING` | `CANCELLED` | Authorized cancellation or expiry policy |
+| `PENDING_PAYMENT` | `PENDING` | Deposit verified but manual confirmation remains |
+| `PENDING_PAYMENT` | `CONFIRMED` | Deposit verified and automatic confirmation applies |
+| `PENDING_PAYMENT` | `CANCELLED` | Payment window or authorized cancellation |
+| `CONFIRMED` | `IN_PROGRESS` | Authorized staff starts service |
+| `CONFIRMED` | `CANCELLED` | Authorized cancellation |
+| `CONFIRMED` | `NO_SHOW` | Authorized action after scheduled start |
+| `IN_PROGRESS` | `COMPLETED` | Authorized staff completes service |
+| `IN_PROGRESS` | `CANCELLED` | Exceptional manager action with reason |
+
+`COMPLETED`, `CANCELLED`, and `NO_SHOW` are terminal in the initial release. Corrections require an explicit later administrative rule, not direct status mutation.
+
+Pending and pending payment appointments continue to reserve their slots until an explicit cancellation or approved expiry process releases them.
+
+## Slot derivation
+
+The first service begins at `startAt`. Each later service begins after the prior service duration plus the larger of the prior after buffer and the next before buffer. `endAt` includes these internal transition intervals. The occupied interval begins at `startAt` minus the first before buffer and ends at the final service end plus its after buffer.
+
+For every 15 minute instant from `occupiedStartAt` inclusive to `occupiedEndAt` exclusive, create one slot reservation. The number of documents is the occupied duration divided by 15.
+
+## Temporary hold flow
+
+1. Validate catalogue, staff eligibility, schedule, notice, and horizon.
+2. Derive every slot key.
+3. Start a transaction.
+4. Recheck the schedule version and conditionally increment its reservation fence.
+5. Delete matching expired holds where `expiresAt <= now`.
+6. Insert all `HOLD` slot records with one reservation id, idempotency key, exact request fingerprint, token version, and expiry. Mark only the earliest slot as the idempotency anchor.
+7. Commit and return the reservation id, reproducible signed token, and expiry.
+
+Holds last five minutes from the server clock and retries preserve the original expiry. TTL cleanup is a backup. Conversion requires the signed token, business, reservation id, expiry, and exact booking request fingerprint. A retry with the same key and fingerprint returns an existing live hold. A retained consumed anchor returns `409 HOLD_ALREADY_CONSUMED`. An expired group can be removed in the transaction and the key reused once the anchor is gone. Different input with the same live key returns `409 IDEMPOTENCY_CONFLICT`. If the unique anchor insert loses a race, read the winner after abort and apply the same replay rules.
+
+## Appointment creation transaction
+
+For direct creation:
+
+1. Validate all source records outside the transaction for fast feedback.
+2. Start a transaction and read the source records needed for authoritative snapshots.
+3. Recheck the schedule version and conditionally increment its reservation fence.
+4. Delete matching expired holds.
+5. Generate the appointment ObjectId in application memory.
+6. Insert all `BOOKED` slot reservations with that appointment id.
+7. Insert the appointment with fingerprint, payment counters, event version, snapshots, and initial event id.
+8. Commit.
+
+For hold conversion:
+
+1. Start a transaction.
+2. Verify the signed token and load every hold record through the reservation id.
+3. Confirm the full expected slot set, exact request fingerprint, and unexpired `HOLD` state.
+4. Revalidate the current schedule and conditionally increment its reservation fence.
+5. Create the appointment.
+6. Change all hold records to `BOOKED`, set appointment id, and clear expiry. Retain the request fingerprint and idempotency anchor for safe replay lookup.
+7. Commit.
+
+A duplicate unique slot key maps to `409 BOOKING_SLOT_UNAVAILABLE`.
+
+## Cancellation transaction
+
+1. Validate actor, policy, and current state.
+2. Start a transaction.
+3. Update the appointment to `CANCELLED` and append history.
+4. Delete every booked slot reservation for the appointment.
+5. Append a stable cancellation event id for later notification integration.
+6. Commit.
+
+Payment refund policy is separate. Cancelling an appointment never silently changes a successful payment.
+
+## Rescheduling transaction
+
+1. Validate actor, policy, source records, new schedule, and service eligibility. Time or staff changes preserve service, price, duration, buffer, deposit, and confirmation snapshots.
+2. Derive old and new slot sets.
+3. Start a transaction.
+4. Load the appointment in its expected current state.
+5. Recheck the target schedule version and conditionally increment its reservation fence.
+6. Delete only old slot keys outside the new set.
+7. Insert only new slot keys outside the old set. Keep keys already owned by this appointment and group new slots under the existing reservation id.
+8. Append the old interval and staff to schedule history.
+9. Update current interval and actor metadata. Update only the staff display snapshot when staff changes.
+10. Append a stable reschedule event id for later notification integration.
+11. Commit.
+
+If a new slot insert conflicts, the transaction aborts. The old appointment and old reservations remain unchanged.
+
+Changing selected services is not a reschedule. It requires a separately specified appointment edit or cancellation and rebooking flow.
+
+## Transaction retry and idempotency
+
+1. Retry the full transaction only for errors labeled transient by MongoDB.
+2. Retry commit for an unknown commit result.
+3. Use bounded exponential backoff with a small maximum attempt count.
+4. Reuse the same idempotency key and operation input for every retry.
+5. Hash the canonical create input with SHA 256 using a fixed JSON array order. Include source, actor or guest scope, normalized contact, and either the ordered service ids, staff id and UTC start, or the reservation id and digest of the submitted signed hold token. Authenticate the actor before replay. Check an existing appointment before requiring an unconsumed hold or rereading the catalogue.
+6. Return the existing appointment when its scoped key and fingerprint match. Guest grants start at version `1`. Replay may sign the original grant only while its stored version is `1` and it remains unexpired. Revocation increments the version and replay omits the token. Rotation may change the token bytes while preserving the original grant. After a duplicate appointment key or an ambiguous commit, look up the winner before returning an error. If the outcome is still unknown, return `503` and require the same key on retry.
+7. Return `409 IDEMPOTENCY_CONFLICT` when the key exists with different canonical input.
+8. Do not retry validation, authorization, invalid state, or duplicate slot errors.
+9. Log request id, operation name, attempt count, and safe error code. Do not log customer contact or tokens.
+
+## API contracts
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/public/availability` | Return advisory candidate starts |
+| `POST` | `/api/v1/public/appointment-holds` | Use `Idempotency-Key` and return reservation id, signed token, expiry |
+| `DELETE` | `/api/v1/public/appointment-holds/:reservationId` | Release using `X-Booking-Hold-Token` |
+| `POST` | `/api/v1/public/appointments` | Use `Idempotency-Key`, optional hold token header, and create appointment |
+| `GET` | `/api/v1/public/appointments/:reference` | Use `X-Appointment-Access-Token` or authenticated ownership |
+| `GET` | `/api/v1/admin/appointments` | Paginated business schedule |
+| `GET` | `/api/v1/admin/appointments/:id` | Protected appointment detail |
+| `POST` | `/api/v1/admin/appointments` | Create staff entered or walk in appointment |
+| `PATCH` | `/api/v1/admin/appointments/:id/status` | Apply a valid transition using `If-Match: "appointment-<eventVersion>"` |
+| `PATCH` | `/api/v1/admin/appointments/:id/reschedule` | Atomically change staff or time using `If-Match` |
+
+## Security requirements
+
+1. Rate limit public availability, hold, create, and lookup routes.
+2. Business scope comes from trusted context.
+3. Public lookup requires a valid signed guest access token or authenticated ownership beyond the reference.
+4. Guest and hold token secrets remain server only. Tokens travel in headers, never route paths or logs.
+5. Signed tokens include a configured key id. Rotation uses the new current key and retains old verification keys until their guest and hold tokens expire. Appointment access revocation increases `guestAccessVersion`.
+6. Validate every referenced document inside the same business.
+7. Customer contact appears only in protected responses and minimal verified public responses.
+8. Role policy controls status transitions and rescheduling.
+9. CSRF protection applies to cookie authenticated writes.
+10. Logs omit contact details, hold tokens, and unrestricted notes.
+11. Error responses do not reveal whether a customer identity exists.
+
+## Acceptance criteria
+
+1. **AC-1:** Guest, registered, staff entered, and walk in appointments use the same validation and reservation rules.
+2. **AC-2:** An appointment supports one or more ordered services and stores immutable service and staff snapshots.
+3. **AC-3:** Every occupied 15 minute interval has one slot reservation.
+4. **AC-4:** The unique `{ businessId, staffProfileId, slotStartAt }` index allows only one concurrent owner of a slot.
+5. **AC-5:** Exactly one of two simultaneous overlapping booking transactions succeeds.
+6. **AC-6:** Appointment and slot writes commit or abort together.
+7. **AC-7:** A failed reschedule leaves the original appointment and reservations unchanged.
+8. **AC-8:** Cancellation releases reservations atomically and preserves appointment history.
+9. **AC-9:** Expired temporary holds cannot convert, and their slots can be reclaimed without waiting for TTL cleanup.
+10. **AC-10:** Idempotent retries return one appointment and reject key reuse with different input.
+11. **AC-11:** Status transitions reject invalid actor, state, and timing combinations.
+12. **AC-12:** Required deposits prevent automatic confirmation until verified successful payment evidence exists.
+13. **AC-13:** Cross business identifiers cannot read, change, or reserve another business resource.
+14. **AC-14:** Public appointment lookup does not expose customer data through a reference alone.
+15. **AC-15:** A concurrent schedule edit and booking cannot both commit against stale schedule state.
+16. **AC-16:** An idempotent replay regenerates the original guest access response without storing plaintext token material.
+17. **AC-17:** Hold conversion rejects any service, staff, time, or occupied slot input that differs from the held intent.
+18. **AC-18:** One public hold idempotency key can identify only one reservation group, even when competing requests target different slots.
+
+## Testing requirements
+
+1. Unit test interval, service sequence, snapshot, subtotal, deposit, and slot derivation.
+2. Unit test every allowed and rejected state transition.
+3. Unit test manual and automatic confirmation with each deposit mode.
+4. Integration test appointment and slot creation in a real transaction capable MongoDB test environment.
+5. Run simultaneous overlapping create requests and prove one success and one `409`.
+6. Run simultaneous hold requests and prove one success.
+7. Test expired hold cleanup before TTL removal.
+8. Test hold conversion with valid, invalid, expired, and reused tokens.
+9. Test cancellation rollback after an injected failure.
+10. Test reschedule success, conflict rollback, and overlap with some existing own slots.
+11. Test transient transaction retry and unknown commit result handling.
+12. Test idempotent replay and conflicting key reuse.
+13. Test every cross business repository and HTTP path.
+14. Test public lookup privacy and rate limit behavior.
+15. Test the same idempotency key with matching and different canonical fingerprints, including unknown commit response recovery.
+16. Test signed guest and hold token expiry, version revocation, header transport, and log redaction.
+17. Test multiple service timing with adjacent buffers of different sizes.
+18. Test booking against a simultaneous schedule edit and a stale schedule version.
+19. Test simultaneous hold requests that reuse one idempotency key for matching and different slot sets.
+
+## Dependencies
+
+1. SPEC 0002 connection, transaction, migration, and index foundation.
+2. SPEC 0010 business settings, users, and memberships.
+3. SPEC 0011 services, staff eligibility, and schedule calculation.
+4. SPEC 0013 later consumes appointment event ids and adds payment evidence and notification integration. It is not a prerequisite for the appointment engine.
+
+The appointment engine can create `PENDING_PAYMENT` before gateway integration exists. It must not pretend that an unverified payment succeeded. SPEC 0012 owns appointment events but does not create notification records.
+
+## Implementation sequence
+
+1. Implement appointment value objects, snapshots, interval derivation, and state machine.
+2. Implement appointment and slot schemas with all indexes.
+3. Implement transaction and idempotency helpers with bounded retries.
+4. Implement a thin direct guest appointment path through validation, transaction, and response.
+5. Add temporary holds and hold conversion.
+6. Add registered, staff entered, and walk in sources through the same use case.
+7. Add status transition and cancellation use cases.
+8. Add rescheduling with atomic old and new slot replacement.
+9. Add protected list, detail, and verified public lookup routes.
+10. Add concurrency, rollback, idempotency, state, security, and HTTP tests.
+11. Apply indexes before enabling booking traffic.
+
+## Important tradeoffs
+
+Fixed intervals create more documents than one appointment record, but they let MongoDB enforce staff slot uniqueness. The approach limits the first release to durations and buffers aligned to 15 minutes.
+
+Transactions require a replica set deployment and careful retry handling. They keep appointments and their reservation keys consistent through cancellation and rescheduling.
+
+## Deferred decisions
+
+1. Appointment payment expiry duration. Pending payment appointments retain their slots until explicitly cancelled while no expiry policy is configured.
+2. Customer initiated cancellation and reschedule policy details.
+3. First available staff assignment rules.
+4. Canonical guest customer profiles and contact merging.
+5. Variable interval, resource, group, and multi staff appointments.

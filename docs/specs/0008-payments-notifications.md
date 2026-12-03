@@ -1,8 +1,7 @@
-# SPEC-0008 — Payment Records and Notifications
+# SPEC 0008: Payment Records and Notifications
 
-**Status:** Planned — not ready for implementation
-**Predecessor:** Complete the preceding numbered specification first.
+**Status:** Superseded by [SPEC 0013](0013-payments-reviews-notifications.md)
 
-This file is a roadmap placeholder. The complete scope, data contracts, API contracts, acceptance criteria, security implications and test plan must be authored and reviewed before implementation begins.
+SPEC 0013 is the implementation ready record design for payments, refunds, reviews, and notifications. A live payment gateway and email provider still require later provider decisions.
 
-Do not implement this specification based only on its title. Refer to the approved product and architecture documents and prepare a complete, independently actionable specification.
+Do not implement this placeholder.

@@ -1,8 +1,7 @@
-# SPEC-0004 — Business Configuration, Services and Staff
+# SPEC 0004: Business Configuration, Services, and Staff
 
-**Status:** Planned — not ready for implementation
-**Predecessor:** Complete the preceding numbered specification first.
+**Status:** Superseded by [SPEC 0010](0010-core-business-users-memberships.md) and [SPEC 0011](0011-services-staff-schedules.md)
 
-This file is a roadmap placeholder. The complete scope, data contracts, API contracts, acceptance criteria, security implications and test plan must be authored and reviewed before implementation begins.
+The original roadmap topic was split into two implementation ready specifications. SPEC 0010 owns businesses, users, memberships, roles, and tenant scope. SPEC 0011 owns services, staff profiles, service eligibility, and schedules.
 
-Do not implement this specification based only on its title. Refer to the approved product and architecture documents and prepare a complete, independently actionable specification.
+Do not implement this placeholder.

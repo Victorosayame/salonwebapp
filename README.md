@@ -4,7 +4,7 @@ A premium, custom-branded booking and business management platform for a Nigeria
 
 ## Project status
 
-**Preparation complete.** Implementation has not started. The first implementation milestone is `docs/specs/0001-project-foundation.md`.
+The web and API workspaces are scaffolded. The NestJS API includes configuration, MongoDB Atlas connectivity, and a database readiness endpoint. Authentication, salon management, booking, payments, and dashboard features have not been implemented.
 
 ## Approved stack
 
@@ -40,10 +40,11 @@ Start with `AGENTS.md`, then read:
 
 ## Repository
 
-The project uses npm workspaces. Expected workspaces:
-- `apps/web`
-- `apps/api`
-- `packages/*`
+The project uses npm workspaces:
+
+- `frontend/`: Next.js application.
+- `backend/`: NestJS API.
+- `packages/shared/`: reserved for a real shared contract or utility.
 
 ## Implementation discipline
 
@@ -51,4 +52,31 @@ Implement one numbered specification at a time. Run its checks, update documenta
 
 ## Local setup
 
-Setup commands will be finalised during SPEC-0001 after the workspace manifests and application scaffolds have been created. Do not invent environment values; copy `.env.example` and fill in local values as documented.
+Use Node.js 24 and install dependencies from the repository root:
+
+```bash
+npm install
+```
+
+Copy `.env.example` to `.env`, then replace the MongoDB placeholders with credentials for the intended development database. Never commit `.env`.
+
+Start each workspace from the root:
+
+```bash
+npm run dev:frontend
+npm run dev:backend
+```
+
+The API readiness endpoint is `http://localhost:4000/api/v1/health`. It returns HTTP 200 when MongoDB is connected and HTTP 503 when the active connection is unavailable.
+
+Run backend checks with:
+
+```bash
+npm run typecheck --workspace=salon-api
+npm run lint --workspace=salon-api
+npm run test --workspace=salon-api -- --runInBand
+npm run test:e2e --workspace=salon-api -- --runInBand
+npm run build --workspace=salon-api
+```
+
+The routine unit and HTTP integration suites use controlled Mongoose connection providers and do not require Atlas. A live readiness check requires the ignored local `.env` and Atlas network access.

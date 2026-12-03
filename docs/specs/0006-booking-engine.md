@@ -1,8 +1,7 @@
-# SPEC-0006 — Booking Engine and Concurrency-Safe Reservations
+# SPEC 0006: Booking Engine and Concurrency Safe Reservations
 
-**Status:** Planned — not ready for implementation
-**Predecessor:** Complete the preceding numbered specification first.
+**Status:** Superseded by [SPEC 0012](0012-appointment-engine-slot-reservations.md)
 
-This file is a roadmap placeholder. The complete scope, data contracts, API contracts, acceptance criteria, security implications and test plan must be authored and reviewed before implementation begins.
+SPEC 0012 is the implementation ready appointment and concurrency specification. It owns fixed 15 minute slot reservations, MongoDB transaction behavior, temporary holds, cancellation, rescheduling, idempotency, and simultaneous request tests.
 
-Do not implement this specification based only on its title. Refer to the approved product and architecture documents and prepare a complete, independently actionable specification.
+Do not implement this placeholder.

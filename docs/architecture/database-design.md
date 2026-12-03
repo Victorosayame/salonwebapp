@@ -1,62 +1,447 @@
 # Database Design
 
-## Conventions
-- MongoDB + Mongoose, ObjectId identifiers.
-- `businessId` on every business-owned record.
-- Integer kobo for money.
-- UTC BSON Date for instants.
-- IANA timezone string on business configuration; default `Africa/Lagos`.
-- `createdAt` and `updatedAt`.
-- Compound indexes support business-scoped queries.
-- Deactivate referenced catalogue records instead of hard deletion.
+## Summary
 
-## Collections
-1. `businesses`: identity, contact, timezone, currency and booking settings.
-2. `users`: owner, manager and staff login identities.
-3. `sessions`: hashed opaque session tokens, expiry and revocation.
-4. `service_categories`: salon service groupings.
-5. `services`: name, slug, priceKobo, durationMinutes, bufferMinutes, eligible staff and deposit policy.
-6. `staff`: profiles, specialties, active state and linked user.
-7. `staff_schedules`: weekly working hours and breaks.
-8. `schedule_exceptions`: staff or business closures/custom hours.
-9. `business_hours`: weekly opening hours and breaks.
-10. `customers`: name, normalised phone, optional email/account association.
-11. `bookings`: reference, business/customer/staff/service IDs, status, source, UTC interval, timezone, snapshots, deposit snapshot and idempotency key.
-12. `slot_reservations`: unique occupied slot keys used to prevent concurrent overlap.
-13. `payments`: amountKobo, method, status, type, booking and provider references.
-14. `gallery_items`: image URLs, captions, publication state and ordering.
-15. `notifications`: recipient, channel, template and delivery state.
-16. `audit_logs`: actor, action, entity and concise change summary.
+The platform uses MongoDB Atlas through Mongoose. Application data uses shared collections, with `businessId` on every business owned document. The first release serves one salon, but the data model can support more salons without moving records into new collections.
 
-## Important indexes
-- `businesses`: unique `{ slug: 1 }`.
-- `users`: unique business + normalised email/phone where present.
-- `sessions`: unique token hash; TTL on expiry; validate expiry in application code.
-- `services`: unique business + slug; business + active + sort order.
-- `staff`: unique business + slug; business + active + display order.
-- `staff_schedules`: unique business + staff + day of week.
-- `customers`: unique business + normalised phone where present.
-- `bookings`: unique business + reference; business + startAt + status; business + staffId + startAt + endAt + status; business + customerId + startAt descending; partial unique idempotency key.
-- `slot_reservations`: unique `{ businessId: 1, staffId: 1, slotStartAt: 1 }`.
-- `payments`: business + booking + createdAt; partial unique business + provider reference.
+The booking engine reserves fixed 15 minute staff slots inside MongoDB transactions. A unique index makes concurrent use of the same slot fail at the database boundary.
 
-## Booking snapshots
-At creation, snapshot service name, price, duration, buffer and staff display name. Later catalogue edits must not rewrite historical bookings.
+## Approved decisions
 
-## Booking status
-`PENDING`, `PENDING_PAYMENT`, `CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `NO_SHOW`.
+1. Use shared collections for all businesses.
+2. Store business ownership in `memberships`, not in global `users`.
+3. Use ObjectId values for document identity and references.
+4. Store money as integer kobo and currency as `NGN`.
+5. Store instants as UTC BSON Date values.
+6. Resolve local schedules through the business IANA timezone, initially `Africa/Lagos`.
+7. Use a fixed booking interval of 15 minutes.
+8. Use transactions for appointment and slot reservation changes.
+9. Keep financial history and appointment snapshots after catalogue changes.
+10. Deactivate referenced records instead of deleting them.
 
-## Payment status
-`PENDING`, `SUCCEEDED`, `FAILED`, `REFUNDED`, `PARTIALLY_REFUNDED`.
+## Tenant model
 
-## Payment method
-`CASH`, `BANK_TRANSFER`, `POS`, `PAYSTACK`, `OTHER`.
+### Rationale
 
-## Deposit policy
-`NONE`, `OPTIONAL`, `REQUIRED`; amount type `FIXED` or `PERCENTAGE`. Store fixed values in kobo and percentage in basis points. Snapshot calculated deposit amount at booking creation.
+Shared collections keep infrastructure and maintenance costs low for the first salon. A separate database per salon would provide a stronger administrative boundary with more provisioning and migration work. Separate collections per salon would avoid mixing records in one collection but would multiply index definitions and collection maintenance. Shared collections accept larger compound indexes and put isolation responsibility on the API. A future rollout can add trusted hostname resolution and membership selection without changing where tenant data lives.
 
-## Concurrency requirement
-A normal compound index on booking start/end fields cannot prevent arbitrary interval overlap. Use transaction-backed slot reservation records with a documented fixed slot granularity (initially 15 minutes) or another reviewed atomic reservation strategy. The selected MongoDB environment must support transactions. Booking and reservation writes/deletes must occur atomically. Integration tests must prove only one overlapping concurrent request succeeds.
+An appointment overlap query can show which times look available. Two requests may still see the same time as free before either writes. Fixed 15 minute slots turn each overlap into a duplicate key that MongoDB can reject. The cost is more reservation records, aligned service timing, and a deployment that supports transactions.
 
-## Privacy
-Never store plaintext passwords or session tokens. Avoid sensitive free-text customer notes. Do not expose customer data publicly.
+`businesses` is the tenant root. Every other business owned collection starts common query indexes with `businessId`. The API must obtain the active business from trusted server context. It must never accept a client supplied `businessId` as proof of access.
+
+Users are global identities. Memberships grant a user roles in one business. This allows one user to join more than one business later without duplicating credentials.
+
+MongoDB does not provide row level tenant security. Tenant isolation therefore depends on backend guards, business scoped repository methods, compound indexes, and tests that attempt cross business access.
+
+## Collection set
+
+The initial application collections are:
+
+1. `businesses`
+2. `users`
+3. `memberships`
+4. `services`
+5. `staffProfiles`
+6. `staffSchedules`
+7. `appointments`
+8. `slotReservations`
+9. `payments`
+10. `reviews`
+11. `notifications`
+
+Authentication sessions belong to SPEC 0003. Migration metadata may use an internal `databaseMigrations` collection. Neither changes the approved business domain collection set.
+
+## Shared field conventions
+
+| Field | Type | Rule |
+|---|---|---|
+| `_id` | ObjectId | Generated by MongoDB |
+| `businessId` | ObjectId | Required on every business owned document |
+| `createdAt` | Date | UTC instant from Mongoose timestamps |
+| `updatedAt` | Date | UTC instant from Mongoose timestamps |
+| `createdByUserId` | ObjectId or null | Required for protected manual writes where an actor exists |
+| `updatedByUserId` | ObjectId or null | Updated for protected manual writes where an actor exists |
+| `schemaVersion` | integer | Starts at `1` where data migrations may change shape |
+
+Mongoose schemas use explicit collection names, `strict: "throw"`, timestamps, explicit indexes, and typed response mappers. Production must disable automatic index creation. Deployment scripts create and verify indexes before application code depends on them.
+
+## Businesses
+
+`businesses` stores public identity and the settings that apply to one salon.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `name` | string | yes | Trimmed display name |
+| `slug` | string | yes | Lowercase public identifier |
+| `status` | enum | yes | `ACTIVE` or `INACTIVE` |
+| `timezone` | string | yes | Valid IANA timezone, default `Africa/Lagos` |
+| `currency` | string | yes | `NGN` in the first release |
+| `contact` | object | yes | Public phone, optional email, WhatsApp number, and configured address |
+| `branding` | object | yes | Public logo and image URLs, colours, and display text |
+| `serviceCategories` | array | yes | Embedded category subdocuments with ObjectId, name, slug, order, and active state |
+| `openingHours` | array | yes | Weekly business opening intervals in local wall clock time |
+| `bookingSettings` | object | yes | Confirmation mode, notice limits, booking horizon, cancellation rules, and `slotIntervalMinutes: 15` |
+| `depositSettings` | object | yes | Default deposit policy and allowed manual methods |
+| `notificationSettings` | object | yes | Enabled channels and sender configuration references |
+
+Indexes:
+
+1. Unique `{ slug: 1 }`.
+2. `{ status: 1 }` for operational lookup.
+
+At least one active owner membership with an active user must exist for an active business. SPEC 0010 defines the shared business write that serializes changes to this invariant.
+
+## Users and memberships
+
+`users` stores global identities. It does not contain business roles.
+
+| User field | Type | Required | Notes |
+|---|---|---|---|
+| `displayName` | string | yes | Private identity display name |
+| `emailNormalized` | string or null | conditional | Lowercase email when supplied |
+| `phoneE164` | string or null | conditional | Normalized international phone when supplied |
+| `passwordHash` | string or null | no | Argon2id hash for password accounts |
+| `status` | enum | yes | `ACTIVE`, `SUSPENDED`, or `DEACTIVATED` |
+| `emailVerifiedAt` | Date or null | no | UTC instant |
+| `phoneVerifiedAt` | Date or null | no | UTC instant |
+| `lastLoginAt` | Date or null | no | UTC instant |
+
+At least one of `emailNormalized` or `phoneE164` is required for a persisted user. National phone input uses Nigeria as the default region and persists canonical E.164 through `libphonenumber-js`. Partial unique indexes enforce uniqueness for each populated identity. Guest bookings do not create a user.
+
+`memberships` links a global user to a business.
+
+| Membership field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `userId` | ObjectId | yes | Global user |
+| `roles` | enum array | yes | One or more of `OWNER`, `MANAGER`, `RECEPTIONIST`, `STAFF`, `CUSTOMER` |
+| `status` | enum | yes | `INVITED`, `ACTIVE`, `SUSPENDED`, or `REVOKED` |
+| `staffProfileId` | ObjectId or null | no | Required when staff access is tied to a profile |
+| `invitedByUserId` | ObjectId or null | no | Audit actor |
+| `activatedAt` | Date or null | no | UTC instant |
+| `revokedAt` | Date or null | no | UTC instant |
+| `history` | array | yes | Append only role and status events with event id, prior values, new values, actor, reason, and UTC time |
+
+Indexes:
+
+1. Unique `{ businessId: 1, userId: 1 }`.
+2. `{ businessId: 1, status: 1, roles: 1 }`.
+3. Partial unique `{ businessId: 1, staffProfileId: 1 }` when `staffProfileId` exists.
+
+Active roles grant the union of their permissions. An inactive membership grants none. An active membership containing `STAFF` must link to one active staff profile in the same business.
+
+## Services
+
+`services` stores the live catalogue. Appointments store snapshots and never depend on current service values for historical totals.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `categoryId` | ObjectId | yes | Refers to an embedded business category |
+| `name` | string | yes | Trimmed display name |
+| `slug` | string | yes | Lowercase business scoped slug |
+| `description` | string | yes | Length limited public text |
+| `priceKobo` | integer | yes | Zero or greater |
+| `durationMinutes` | integer | yes | Positive multiple of 15 |
+| `bufferBeforeMinutes` | integer | yes | Zero or positive multiple of 15 |
+| `bufferAfterMinutes` | integer | yes | Zero or positive multiple of 15 |
+| `imageUrls` | string array | yes | Managed storage URLs, no binary data |
+| `depositPolicy` | object | yes | `INHERIT`, `NONE`, `OPTIONAL`, or `REQUIRED`, plus fixed kobo or basis points when needed |
+| `sortOrder` | integer | yes | Business controlled order |
+| `isActive` | boolean | yes | Public availability flag |
+| `deactivatedAt` | Date or null | no | Soft deletion record |
+
+Indexes:
+
+1. Unique `{ businessId: 1, slug: 1 }`.
+2. `{ businessId: 1, isActive: 1, categoryId: 1, sortOrder: 1 }`.
+
+## Staff profiles and schedules
+
+`staffProfiles` represents a professional even when that person has no login account.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `userId` | ObjectId or null | no | Optional global login identity |
+| `slug` | string | yes | Public business scoped slug |
+| `displayName` | string | yes | Public professional name |
+| `bio` | string | yes | Length limited public profile |
+| `specialties` | string array | yes | Display and search labels |
+| `serviceIds` | ObjectId array | yes | Services this professional may perform |
+| `imageUrl` | string or null | no | Managed storage URL |
+| `sortOrder` | integer | yes | Public order |
+| `isActive` | boolean | yes | Availability and publication flag |
+| `deactivatedAt` | Date or null | no | Soft deletion record |
+
+Indexes:
+
+1. Unique `{ businessId: 1, slug: 1 }`.
+2. Partial unique `{ businessId: 1, userId: 1 }` when `userId` exists.
+3. `{ businessId: 1, isActive: 1, sortOrder: 1 }`.
+4. `{ businessId: 1, serviceIds: 1, isActive: 1 }`.
+
+`staffSchedules` contains one schedule per staff profile. Weekly hours, breaks, days off, and date exceptions are embedded because they are loaded and changed as one bounded schedule.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `staffProfileId` | ObjectId | yes | Staff profile in the same business |
+| `timezone` | string | yes | Must match the business timezone in the first release |
+| `weeklyRules` | array | yes | Day number and nonoverlapping local time intervals |
+| `breaks` | array | yes | Recurring local time intervals by day |
+| `exceptions` | array | yes | Local date with `DAY_OFF` or `CUSTOM_HOURS` and optional intervals |
+| `effectiveFromLocalDate` | string | yes | `YYYY-MM-DD` business local date |
+| `version` | integer | yes | Increased for optimistic concurrency |
+| `reservationFence` | integer | yes | Increased by booking transactions to contend with schedule edits |
+
+The unique index is `{ businessId: 1, staffProfileId: 1 }`. Availability is the intersection of business hours, staff working intervals, service eligibility, notice rules, and unreserved appointment slots. A booking transaction conditionally increments `reservationFence` after reading the expected schedule version. A schedule update checks future booked slots and rejects a change that would make them invalid.
+
+## Appointments
+
+An appointment is the canonical booking record for online bookings, staff created bookings, and walk ins.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `reference` | string | yes | Random public reference, not sufficient alone for access |
+| `idempotencyKey` | string | conditional | Required for public and retryable create operations |
+| `idempotencyFingerprint` | string or null | conditional | SHA 256 of the normalized create input |
+| `source` | enum | yes | `ONLINE`, `STAFF`, or `WALK_IN` |
+| `customerUserId` | ObjectId or null | no | Registered customer identity |
+| `customerSnapshot` | object | yes | Name, normalized phone, optional email at booking time |
+| `guestAccessVersion` | integer or null | conditional | Required for guest self service and increased to revoke access |
+| `guestAccessExpiresAt` | Date or null | conditional | Required for guest self service, 30 days after appointment end |
+| `staffProfileId` | ObjectId | yes | Assigned professional |
+| `staffSnapshot` | object | yes | Display name at booking time |
+| `services` | array | yes | Ordered service snapshots with service id, name, price, duration, and buffers |
+| `startAt` | Date | yes | Customer appointment start in UTC |
+| `endAt` | Date | yes | Customer appointment end in UTC |
+| `occupiedStartAt` | Date | yes | Start including first buffer |
+| `occupiedEndAt` | Date | yes | End including final buffer |
+| `timezone` | string | yes | Business timezone snapshot |
+| `status` | enum | yes | Appointment lifecycle state |
+| `confirmationModeSnapshot` | enum | yes | `MANUAL` or `AUTOMATIC` |
+| `subtotalKobo` | integer | yes | Sum of service snapshot prices |
+| `depositRequiredKobo` | integer | yes | Calculated at creation |
+| `paidKobo` | integer | yes | Materialized successful charge total, starts at zero |
+| `refundedKobo` | integer | yes | Materialized successful refund total, starts at zero |
+| `paymentVersion` | integer | yes | Increased by each committed payment or refund |
+| `currency` | string | yes | `NGN` |
+| `eventVersion` | integer | yes | Monotonic appointment event version |
+| `statusHistory` | array | yes | Event id, version, state, time, actor, and reason code |
+| `scheduleHistory` | array | yes | Event id, version, prior staff and interval snapshots for reschedules |
+| `cancelledAt` | Date or null | no | UTC instant |
+| `cancellationReasonCode` | string or null | no | Controlled reason, not unrestricted sensitive text |
+
+Appointment states are `PENDING`, `PENDING_PAYMENT`, `CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, and `NO_SHOW`.
+
+Indexes:
+
+1. Unique `{ businessId: 1, reference: 1 }`.
+2. Partial unique `{ businessId: 1, idempotencyKey: 1 }` when the key exists.
+3. `{ businessId: 1, staffProfileId: 1, startAt: 1, status: 1 }`.
+4. `{ businessId: 1, status: 1, startAt: 1 }`.
+5. `{ businessId: 1, customerUserId: 1, startAt: -1 }`.
+6. `{ businessId: 1, "customerSnapshot.phoneE164": 1, startAt: -1 }`.
+
+Appointment queries help display schedules, but they are not the concurrency lock.
+
+For multiple services, resolve each service deposit policy from its override or the business default. The appointment policy is `REQUIRED` when any selected service resolves to required, `OPTIONAL` when none is required and at least one is optional, and `NONE` otherwise. `depositRequiredKobo` is the sum of the calculated required service deposits. Optional deposits never block automatic confirmation.
+
+Service timing is deterministic. The first service begins at `startAt`. Each later service begins after the prior service duration plus the larger of the prior after buffer and the next before buffer. `endAt` includes these internal transition intervals. `occupiedStartAt` is `startAt` minus the first before buffer. `occupiedEndAt` is the final service end plus its after buffer.
+
+Guest self service uses a signed token whose payload contains business id, appointment id, guest access version, and expiry. SPEC 0012 defines replay authorization and token revocation. A replay may reissue an unexpired original grant while that grant remains active.
+
+## Slot reservations
+
+Each occupied 15 minute interval creates one `slotReservations` document.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `staffProfileId` | ObjectId | yes | Reserved professional |
+| `slotStartAt` | Date | yes | UTC instant aligned to 15 minutes |
+| `reservationId` | string | yes | Groups every slot in one hold or appointment |
+| `state` | enum | yes | `HOLD` or `BOOKED` |
+| `appointmentId` | ObjectId or null | no | Required for `BOOKED` |
+| `holdIdempotencyKey` | string or null | no | Required for a public hold |
+| `holdRequestFingerprint` | string or null | no | SHA 256 of normalized staff, service, time, and occupied slot input |
+| `holdTokenVersion` | integer or null | no | Required for `HOLD` and used by the signed token |
+| `isHoldAnchor` | boolean | yes | True only on the earliest slot in a hold group |
+| `expiresAt` | Date or null | no | Required for `HOLD`, null for `BOOKED` |
+
+Indexes:
+
+1. Unique `{ businessId: 1, staffProfileId: 1, slotStartAt: 1 }`.
+2. `{ businessId: 1, reservationId: 1 }`.
+3. `{ businessId: 1, appointmentId: 1 }`.
+4. TTL `{ expiresAt: 1 }` with `expireAfterSeconds: 0`.
+5. Unique partial `{ businessId: 1, holdIdempotencyKey: 1 }` where `isHoldAnchor` is true and the key exists.
+
+TTL cleanup is eventual. Before acquiring slots, the transaction may delete matching expired holds where `expiresAt <= now`. The unique index remains the final conflict decision.
+
+### Booking transaction
+
+1. Validate the business, services, professional, schedule, notice rules, and aligned interval.
+2. Start a MongoDB session and transaction.
+3. Recheck the schedule version and conditionally increment its reservation fence.
+4. Remove expired holds for the requested slot keys.
+5. Insert every requested slot reservation and mark only the earliest hold slot as the idempotency anchor.
+6. Create the appointment with immutable snapshots, or convert the verified hold after an exact fingerprint match.
+7. Commit the transaction.
+8. Map duplicate slot key errors to HTTP `409` with code `BOOKING_SLOT_UNAVAILABLE`.
+
+Cancellation updates the appointment and deletes its booked slot records in one transaction. Rescheduling releases the old slots and inserts the new slots in one transaction. If any new slot conflicts, the transaction aborts and the old reservation remains.
+
+The transaction runner retries the full operation only for MongoDB transient transaction errors. It retries commit for unknown commit results. Every retry uses the same idempotency key and bounded backoff. Validation failures, duplicate slot conflicts, and permission failures are not retried.
+
+## Payments
+
+`payments` is an append preserving financial ledger. Amounts are positive integer kobo. Refunds are separate records linked to the original successful payment.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `appointmentId` | ObjectId | yes | Appointment in the same business |
+| `kind` | enum | yes | `DEPOSIT`, `BALANCE`, `FULL`, or `REFUND` |
+| `originalPaymentId` | ObjectId or null | no | Required for a refund |
+| `amountKobo` | integer | yes | Positive value |
+| `currency` | string | yes | `NGN` |
+| `method` | enum | yes | `CASH`, `BANK_TRANSFER`, `POS`, `PAYSTACK`, or `OTHER` |
+| `status` | enum | yes | `PENDING`, `SUCCEEDED`, `FAILED`, or `CANCELLED` |
+| `provider` | string or null | no | Gateway name when used |
+| `providerReference` | string or null | no | Server verified provider reference |
+| `providerEventIds` | string array | yes | Processed webhook event ids |
+| `idempotencyKey` | string | yes | Prevents duplicate recording |
+| `recordedByUserId` | ObjectId or null | no | Required for manual records |
+| `verifiedAt` | Date or null | no | Server verification time |
+| `failureCode` | string or null | no | Safe controlled code |
+| `refundedKobo` | integer | yes | Materialized successful refund total for an original charge |
+| `refundVersion` | integer | yes | Increased by each committed linked refund |
+| `eventVersion` | integer | yes | Monotonic payment lifecycle event version |
+| `statusHistory` | array | yes | Append only event id, version, status, time, actor, and reason |
+
+Indexes:
+
+1. Unique `{ businessId: 1, idempotencyKey: 1 }`.
+2. Partial unique `{ businessId: 1, provider: 1, providerReference: 1 }` when a provider reference exists.
+3. `{ businessId: 1, appointmentId: 1, createdAt: 1 }`.
+4. `{ businessId: 1, status: 1, createdAt: -1 }`.
+
+Appointment payment totals remain reconcilable from successful charge and refund records. The appointment also stores materialized `paidKobo`, `refundedKobo`, and `paymentVersion` fields so concurrent writes contend on one document. A refund transaction conditionally increments the original payment refund counters. Original successful payments remain `SUCCEEDED`; full refund state is derived from successful linked refund totals. The initial manual flow rejects overpayment. Frontend redirects and client supplied status never mark a payment successful.
+
+## Reviews
+
+`reviews` contains one verified review per completed appointment in the initial release.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `appointmentId` | ObjectId | yes | Completed appointment |
+| `customerUserId` | ObjectId or null | no | Registered reviewer when available |
+| `staffProfileId` | ObjectId | yes | Staff snapshot target |
+| `rating` | integer | yes | From 1 through 5 |
+| `comment` | string | yes | Length limited and sanitized |
+| `status` | enum | yes | `PENDING`, `PUBLISHED`, `HIDDEN`, or `REJECTED` |
+| `publishedAt` | Date or null | no | UTC instant |
+| `moderatedByUserId` | ObjectId or null | no | Owner or manager actor |
+
+Indexes:
+
+1. Unique `{ businessId: 1, appointmentId: 1 }`.
+2. `{ businessId: 1, status: 1, publishedAt: -1 }`.
+3. `{ businessId: 1, staffProfileId: 1, status: 1, publishedAt: -1 }`.
+
+Guest review submission requires the valid signed guest appointment access token. A public appointment reference alone is never sufficient.
+
+## Notifications
+
+`notifications` records delivery intent and result. The initial channel is email when configured. Automated WhatsApp messaging and SMS remain outside the initial scope.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `businessId` | ObjectId | yes | Tenant owner |
+| `appointmentId` | ObjectId or null | no | Related appointment |
+| `userId` | ObjectId or null | no | Related registered recipient |
+| `channel` | enum | yes | `EMAIL` initially |
+| `templateKey` | string | yes | Approved template identifier |
+| `recipient` | string | yes | Normalized delivery address |
+| `payload` | object | yes | Minimal template values, no secrets |
+| `status` | enum | yes | `PENDING`, `SENT`, `FAILED`, or `CANCELLED` |
+| `attemptCount` | integer | yes | Starts at zero |
+| `nextAttemptAt` | Date or null | no | UTC retry time |
+| `leaseOwner` | string or null | no | Worker identity during an active delivery claim |
+| `leaseExpiresAt` | Date or null | no | UTC time after which another worker may reclaim delivery |
+| `leaseClaimId` | string or null | no | Identifies the one claim authorized to record its outcome |
+| `providerReference` | string or null | no | Provider message reference |
+| `sourceEventId` | string | yes | Stable appointment or payment lifecycle event id |
+| `recipientHash` | string | yes | SHA 256 of the normalized recipient for safe idempotency |
+| `idempotencyKey` | string | yes | Business, event, template, channel, and recipient hash key |
+| `lastErrorCode` | string or null | no | Safe controlled code |
+| `sentAt` | Date or null | no | UTC instant |
+
+Indexes:
+
+1. Unique `{ businessId: 1, idempotencyKey: 1 }`.
+2. `{ businessId: 1, status: 1, nextAttemptAt: 1, leaseExpiresAt: 1 }`.
+3. `{ businessId: 1, appointmentId: 1, createdAt: 1 }`.
+
+Notification creation should occur with the business event when practical. Provider delivery occurs after the transaction commits so an external call never holds a database transaction open. A delivery worker claims one due record with an atomic update and a 60 second lease before calling the provider. The default maximum is four attempts with waits of 1 minute, 5 minutes, and 30 minutes after the first failure. `leaseOwner` comes from a random runtime instance id generated at process start.
+
+## Time rules
+
+The API accepts an ISO 8601 instant with an offset or a local date and time plus an explicit business timezone context. It converts once at the boundary and stores UTC Date values. Weekly schedules and exceptions remain local wall clock values because they describe recurring local business time.
+
+Weekdays use ISO numbering, Monday is 1 and Sunday is 7. Intervals are half open, with the start included and the end excluded. `24:00` is allowed only as an interval end and normalizes to the next local midnight. Overnight intervals remain outside the first release.
+
+Node.js 24 in the current repository does not expose Temporal as a runtime global. Implementation should add `@js-temporal/polyfill` to the backend for IANA timezone conversion and reject nonexistent local times. Repeated local times require an explicit offset choice at the API boundary.
+
+Availability generation must handle invalid or repeated local times even though `Africa/Lagos` currently has no daylight saving change. Appointment records retain the timezone snapshot used at creation.
+
+## Money rules
+
+All persisted amounts use integer kobo. Percentages use integer basis points, where 100 basis points equals one percent. Deposit calculation uses integer arithmetic and a documented rounding rule. The initial rule rounds a percentage deposit to the nearest kobo, with half values rounded up.
+
+## Deletion and audit rules
+
+1. Services, staff profiles, memberships, users, and businesses use status changes or deactivation fields.
+2. Appointments, successful payments, and refunds are never hard deleted through application flows.
+3. Appointment status and schedule changes append history entries.
+4. Payment corrections use new records or controlled status transitions. They do not overwrite successful transaction evidence.
+5. Membership role and status changes append prior values, new values, actor, reason, event id, and UTC time.
+6. Mutable protected records store actor identifiers where an actor exists.
+7. Full audit log retention is a later decision. The initial model provides actor fields and embedded lifecycle histories for the required operations.
+
+## Index and migration management
+
+Development may create indexes through explicit setup commands. Production uses `autoIndex: false`. Each schema change must include an idempotent migration or index step, an expected index list, and a rollback note.
+
+Index deployment order is:
+
+1. Check existing data for duplicates or invalid values.
+2. Backfill new fields in bounded batches when required.
+3. Create nonunique supporting indexes.
+4. Create unique or partial indexes after cleanup.
+5. Deploy code that depends on the new contract.
+6. Remove obsolete indexes only after the old code path is retired.
+
+Migrations must be safe to resume. Destructive field removal requires a separate later migration after a compatibility period.
+
+## Query performance rules
+
+1. Every business list query uses a matching index that begins with `businessId`.
+2. Lists use cursor pagination where records can grow without a small bound.
+3. Public catalogue reads project only public fields.
+4. Availability reads schedules and slot reservations for a bounded date range.
+5. Reports aggregate indexed payment and appointment fields. They do not load full documents into application memory.
+6. Query plans for high use paths must be checked with representative data before production release.
+
+## Decisions requiring later confirmation
+
+1. Whether guest customer history needs a canonical `customers` collection instead of lookup by normalized appointment contact.
+2. The final retention periods for expired holds, failed notifications, personal contact data, and operational metadata.
+3. The payment gateway and its webhook event model.
+4. The email provider and retry schedule.
+5. Whether review publication is automatic or requires moderation.
+6. Whether a separate append only audit log collection is required before a later compliance target.
