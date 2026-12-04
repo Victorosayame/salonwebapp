@@ -1,7 +1,7 @@
-# SPEC-0007 — Administrative Dashboard
+# SPEC-0008 — Premium Public Website
 
 **Status:** Planned — not ready for implementation
-**Predecessor:** Complete the preceding numbered specification first.
+**Depends on:** SPEC 0007
 
 This file is a roadmap placeholder. The complete scope, data contracts, API contracts, acceptance criteria, security implications and test plan must be authored and reviewed before implementation begins.
 

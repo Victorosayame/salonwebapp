@@ -1,3 +1,9 @@
+## Salon API core persistence
+
+SPEC 0003 adds persistence modules for the tenant root in `src/businesses/`, global identities in `src/users/`, memberships in `src/memberships/`, and transactional provisioning and owner lifecycle rules in `src/core/`. It does not add authentication or protected HTTP routes.
+
+Codex runs routine backend checks. Unit and HTTP regression tests use test providers without Atlas. See the [database verification runbook](../docs/database-verification.md) for commands, results, and the isolated database requirements.
+
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
 </p>

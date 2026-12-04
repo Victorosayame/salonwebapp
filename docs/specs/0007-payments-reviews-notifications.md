@@ -1,9 +1,9 @@
-# SPEC 0013: Payments, Reviews, and Notifications
+# SPEC 0007: Payments, Reviews, and Notifications
 
 **Date:** 2026-11-30
 **Status:** Ready for implementation
 **Architecture decision:** Accepted
-**Depends on:** SPEC 0002, SPEC 0010, and SPEC 0012
+**Depends on:** SPEC 0002, SPEC 0003, and SPEC 0006
 
 ## Summary
 
@@ -288,8 +288,8 @@ Provider endpoints remain disabled until provider configuration, signature verif
 ## Dependencies
 
 1. SPEC 0002 database, migration, and index foundation.
-2. SPEC 0010 business roles and settings.
-3. SPEC 0012 appointments, customer snapshots, deposit snapshots, and lifecycle events.
+2. SPEC 0003 business roles and settings.
+3. SPEC 0006 appointments, customer snapshots, deposit snapshots, and lifecycle events.
 4. A later approved payment gateway decision before live gateway routes.
 5. A later approved email provider decision before live delivery.
 
@@ -317,3 +317,7 @@ Keeping reviews tied to appointments reduces spam and fabrication. It excludes r
 3. Automatic publication or required moderation for new reviews.
 4. Refund approval policy and whether gateway refunds require two person approval.
 5. Financial and notification retention periods.
+
+## Renumbering history
+
+This specification was previously SPEC 0013. It supersedes the former SPEC 0008 payment and notification placeholder and preserves its requirement that live payment gateways and email providers need later provider decisions.

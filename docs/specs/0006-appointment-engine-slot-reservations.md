@@ -1,9 +1,9 @@
-# SPEC 0012: Appointment Engine and Slot Reservations
+# SPEC 0006: Appointment Engine and Slot Reservations
 
 **Date:** 2026-11-30
 **Status:** Ready for implementation
 **Architecture decision:** Accepted
-**Depends on:** SPEC 0002, SPEC 0010, and SPEC 0011
+**Depends on:** SPEC 0002, SPEC 0003, and SPEC 0005
 
 ## Summary
 
@@ -109,8 +109,8 @@ Each service snapshot contains `serviceId`, `name`, `priceKobo`, `durationMinute
 3. One appointment owns many booked slot reservations through `appointmentId` and `reservationId`.
 4. One temporary hold owns many hold slot reservations through `reservationId`.
 5. One appointment may link to one registered user or contain only a guest contact snapshot.
-6. Payment records link to an appointment in SPEC 0013.
-7. Review records may link to a completed appointment in SPEC 0013.
+6. Payment records link to an appointment in SPEC 0007.
+7. Review records may link to a completed appointment in SPEC 0007.
 
 ## Indexes
 
@@ -337,11 +337,11 @@ Changing selected services is not a reschedule. It requires a separately specifi
 ## Dependencies
 
 1. SPEC 0002 connection, transaction, migration, and index foundation.
-2. SPEC 0010 business settings, users, and memberships.
-3. SPEC 0011 services, staff eligibility, and schedule calculation.
-4. SPEC 0013 later consumes appointment event ids and adds payment evidence and notification integration. It is not a prerequisite for the appointment engine.
+2. SPEC 0003 business settings, users, and memberships.
+3. SPEC 0005 services, staff eligibility, and schedule calculation.
+4. SPEC 0007 later consumes appointment event ids and adds payment evidence and notification integration. It is not a prerequisite for the appointment engine.
 
-The appointment engine can create `PENDING_PAYMENT` before gateway integration exists. It must not pretend that an unverified payment succeeded. SPEC 0012 owns appointment events but does not create notification records.
+The appointment engine can create `PENDING_PAYMENT` before gateway integration exists. It must not pretend that an unverified payment succeeded. SPEC 0006 owns appointment events but does not create notification records.
 
 ## Implementation sequence
 
@@ -370,3 +370,7 @@ Transactions require a replica set deployment and careful retry handling. They k
 3. First available staff assignment rules.
 4. Canonical guest customer profiles and contact merging.
 5. Variable interval, resource, group, and multi staff appointments.
+
+## Renumbering history
+
+This specification was previously SPEC 0012. It supersedes the former SPEC 0006 booking engine placeholder and retains its fixed 15 minute reservations, transaction behavior, temporary holds, cancellation, rescheduling, idempotency, and simultaneous request test requirements.

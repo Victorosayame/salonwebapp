@@ -4,7 +4,7 @@ A premium, custom-branded booking and business management platform for a Nigeria
 
 ## Project status
 
-The web and API workspaces are scaffolded. The NestJS API includes configuration, MongoDB Atlas connectivity, and a database readiness endpoint. Authentication, salon management, booking, payments, and dashboard features have not been implemented.
+The `frontend/` and `backend/` workspaces are scaffolded. The NestJS API includes configuration, MongoDB Atlas connectivity, and a database readiness endpoint. SPEC 0003 persistence for businesses, global users, and memberships is the current implementation slice. Authentication, booking, payments, public website, and dashboard features have not been implemented.
 
 ## Approved stack
 
@@ -37,6 +37,10 @@ Start with `AGENTS.md`, then read:
 - `docs/architecture/api-contracts.md`
 - `docs/architecture/security.md`
 - `docs/specs/0001-project-foundation.md`
+- `docs/specs/0002-database-foundation.md`
+- `docs/specs/0003-core-business-users-memberships.md`
+
+The full dependency aligned specification index is in `docs/README.md`.
 
 ## Repository
 
@@ -67,7 +71,7 @@ npm run dev:frontend
 npm run dev:backend
 ```
 
-The API readiness endpoint is `http://localhost:4000/api/v1/health`. It returns HTTP 200 when MongoDB is connected and HTTP 503 when the active connection is unavailable.
+The API exposes `/api/v1/health/live` for process health and `/api/v1/health/ready` for database readiness. The existing `/api/v1/health` path is an alias for readiness. Readiness requires a successful startup transaction probe and a current MongoDB ping.
 
 Run backend checks with:
 
@@ -79,4 +83,6 @@ npm run test:e2e --workspace=salon-api -- --runInBand
 npm run build --workspace=salon-api
 ```
 
-The routine unit and HTTP integration suites use controlled Mongoose connection providers and do not require Atlas. A live readiness check requires the ignored local `.env` and Atlas network access.
+Codex runs routine tests, lint, type checks, builds, and relevant server checks. The unit and HTTP integration suites use test providers without Atlas. Live database verification requires an explicitly authorized target. The developer manages credentials, approves dependency and architecture changes, and owns commits and pushes.
+
+The SPEC 0003 transaction integration suite is opt in. See the [database verification runbook](docs/database-verification.md) for the PowerShell commands, dedicated test database setup, and index deployment procedure.

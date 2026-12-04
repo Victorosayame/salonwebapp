@@ -49,7 +49,7 @@ The initial application collections are:
 10. `reviews`
 11. `notifications`
 
-Authentication sessions belong to SPEC 0003. Migration metadata may use an internal `databaseMigrations` collection. Neither changes the approved business domain collection set.
+Authentication sessions belong to SPEC 0004. Migration metadata may use an internal `databaseMigrations` collection. Neither changes the approved business domain collection set.
 
 ## Shared field conventions
 
@@ -89,7 +89,7 @@ Indexes:
 1. Unique `{ slug: 1 }`.
 2. `{ status: 1 }` for operational lookup.
 
-At least one active owner membership with an active user must exist for an active business. SPEC 0010 defines the shared business write that serializes changes to this invariant.
+At least one active owner membership with an active user must exist for an active business. SPEC 0003 defines the shared business write that serializes changes to this invariant.
 
 ## Users and memberships
 
@@ -251,7 +251,7 @@ For multiple services, resolve each service deposit policy from its override or 
 
 Service timing is deterministic. The first service begins at `startAt`. Each later service begins after the prior service duration plus the larger of the prior after buffer and the next before buffer. `endAt` includes these internal transition intervals. `occupiedStartAt` is `startAt` minus the first before buffer. `occupiedEndAt` is the final service end plus its after buffer.
 
-Guest self service uses a signed token whose payload contains business id, appointment id, guest access version, and expiry. SPEC 0012 defines replay authorization and token revocation. A replay may reissue an unexpired original grant while that grant remains active.
+Guest self service uses a signed token whose payload contains business id, appointment id, guest access version, and expiry. SPEC 0006 defines replay authorization and token revocation. A replay may reissue an unexpired original grant while that grant remains active.
 
 ## Slot reservations
 

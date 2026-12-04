@@ -1,0 +1,116 @@
+import { createHash } from 'node:crypto';
+import type { Connection } from 'mongoose';
+
+import {
+  coreIndexManifest,
+  IndexDeploymentError,
+  manageCoreIndexes,
+  manageMigrationIndex,
+} from './core-indexes';
+import { migrationCollection, type MigrationRecord } from './migration-record';
+
+interface MigrationStore {
+  find(migrationId: string): Promise<MigrationRecord | null>;
+  insert(record: MigrationRecord): Promise<void>;
+}
+
+export interface Migration {
+  id: string;
+  checksum: string;
+  apply: () => Promise<void>;
+}
+
+export function assertMigrationChecksum(
+  migration: Migration,
+  recorded: MigrationRecord,
+): void {
+  if (recorded.checksum !== migration.checksum) {
+    throw new IndexDeploymentError(
+      `Checksum mismatch for migration ${migration.id}. Restore its original definition before retrying.`,
+    );
+  }
+}
+
+export async function recordMigration(
+  store: MigrationStore,
+  migration: Migration,
+  appliedBy: string,
+): Promise<boolean> {
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(appliedBy)) {
+    throw new IndexDeploymentError(
+      'Use a safe deployment label in MONGODB_MIGRATION_ACTOR.',
+    );
+  }
+  const recorded = await store.find(migration.id);
+  if (recorded) {
+    assertMigrationChecksum(migration, recorded);
+    return false;
+  }
+
+  const startedAt = performance.now();
+  await migration.apply();
+  try {
+    await store.insert({
+      migrationId: migration.id,
+      checksum: migration.checksum,
+      appliedAt: new Date(),
+      durationMs: Math.floor(performance.now() - startedAt),
+      appliedBy,
+    });
+  } catch (error: unknown) {
+    if (
+      typeof error !== 'object' ||
+      error === null ||
+      !('code' in error) ||
+      error.code !== 11000
+    ) {
+      throw error;
+    }
+    const concurrent = await store.find(migration.id);
+    if (!concurrent) throw error;
+    assertMigrationChecksum(migration, concurrent);
+    return false;
+  }
+  return true;
+}
+
+export async function deployDatabaseIndexes(
+  db: NonNullable<Connection['db']>,
+  mode: 'create' | 'verify',
+  appliedBy: string,
+) {
+  const records = db.collection<MigrationRecord>(migrationCollection);
+  let created = 0;
+  const migration: Migration = {
+    id: '0001-core-indexes',
+    checksum: createHash('sha256')
+      .update(JSON.stringify(coreIndexManifest()))
+      .digest('hex'),
+    apply: async () => {
+      created += (await manageMigrationIndex(db, 'create')).created;
+      created += (await manageCoreIndexes(db, 'create')).created;
+    },
+  };
+  const recorded = await records.findOne({ migrationId: migration.id });
+  if (recorded) assertMigrationChecksum(migration, recorded);
+  if (mode === 'create') {
+    await recordMigration(
+      {
+        find: (migrationId) => records.findOne({ migrationId }),
+        insert: async (record) => {
+          await records.insertOne(record);
+        },
+      },
+      migration,
+      appliedBy,
+    );
+  }
+  const ledger = await manageMigrationIndex(db, 'verify');
+  const core = await manageCoreIndexes(db, 'verify');
+  if (mode === 'verify' && !recorded) {
+    throw new IndexDeploymentError(
+      `Missing migration record: ${migration.id}.`,
+    );
+  }
+  return { created, verified: ledger.verified + core.verified };
+}

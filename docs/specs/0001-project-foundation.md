@@ -1,6 +1,6 @@
 # SPEC-0001 — Project Foundation
 
-**Status:** Ready for implementation
+**Status:** Implemented and manually verified
 **Priority:** P0
 **Depends on:** Project preparation documents
 **Next spec:** SPEC-0002 — Configuration and Database Foundation
@@ -16,8 +16,8 @@ This spec establishes the development foundation only. It does not implement sal
 ### In scope
 - Initialise Git repository if not already initialised.
 - Create root npm workspace.
-- Create `apps/web` using Next.js 16 and TypeScript.
-- Create `apps/api` using NestJS 11 with Express adapter.
+- Create `frontend/` using Next.js 16 and TypeScript.
+- Create `backend/` using NestJS 11 with Express adapter.
 - Add Node.js 24.x version guidance and engines.
 - Configure consistent lint/format/type-check scripts.
 - Add `.gitignore`.
@@ -43,13 +43,13 @@ Use npm workspaces.
 
 Expected root `package.json`:
 - `private: true`
-- workspaces include `apps/web` and `apps/api`; `packages/*` may be included if the directory is created.
+- workspaces include `frontend` and `backend`; `packages/*` may be included when a real shared package is introduced.
 - predictable scripts for `dev`, `build`, `lint`, `typecheck` and `test`.
 - package manager is npm; commit `package-lock.json`.
 
 Use package names:
-- `@salon/web`
-- `@salon/api`
+- `frontend`
+- `salon-api`
 
 Do not add a shared package dependency until there is a concrete shared contract. A placeholder `packages/shared/README.md` is acceptable.
 
@@ -140,8 +140,8 @@ Document:
 1. Inspect current directory and confirm it is an empty/new repository or preserve any existing user files.
 2. Initialise Git if required.
 3. Create root npm workspace manifest and scripts.
-4. Scaffold Next.js app in `apps/web`.
-5. Scaffold NestJS app in `apps/api`.
+4. Scaffold Next.js app in `frontend/`.
+5. Scaffold NestJS app in `backend/`.
 6. Align TypeScript, lint and formatting conventions without fighting framework defaults unnecessarily.
 7. Add environment example and ignore rules.
 8. Add API prefix, CORS and health endpoint.

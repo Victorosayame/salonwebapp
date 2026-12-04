@@ -1,13 +1,38 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import mongoose, { type Connection } from 'mongoose';
+import { probeTransactions } from './database/migration-record';
 
 @Injectable()
-export class AppService {
+export class AppService implements OnModuleInit {
+  private transactionReady = false;
+  private readonly logger = new Logger(AppService.name);
   constructor(
     @InjectConnection()
     private readonly connection: Connection,
   ) {}
+
+  async onModuleInit() {
+    try {
+      await probeTransactions(this.connection);
+      this.transactionReady = true;
+    } catch {
+      this.logger.warn('MongoDB transaction readiness probe failed.');
+    }
+  }
+
+  getLiveness() {
+    return {
+      status: 'ok',
+      service: 'salon-api',
+      timestamp: new Date().toISOString(),
+    };
+  }
 
   async getHealth() {
     try {
@@ -20,14 +45,7 @@ export class AppService {
         throw new Error('MongoDB is not connected');
       }
 
-      await db.admin().ping();
-
-      return {
-        status: 'ok',
-        service: 'salon-api',
-        database: 'connected',
-        timestamp: new Date().toISOString(),
-      };
+      await db.admin().ping({ timeoutMS: 5_000 });
     } catch {
       throw new ServiceUnavailableException({
         status: 'error',
@@ -36,12 +54,11 @@ export class AppService {
         timestamp: new Date().toISOString(),
       });
     }
+
+    const readiness = { ...this.getLiveness(), database: 'connected' };
+    if (!this.transactionReady) {
+      throw new ServiceUnavailableException({ ...readiness, status: 'error' });
+    }
+    return readiness;
   }
 }
-
-// What we're doing here:
-// - @InjectConnection() injects the active Mongoose connection.
-// - readyState checks whether Mongoose considers the connection established.
-// - db.admin().ping() sends an actual ping to MongoDB.
-// - ServiceUnavailableException returns HTTP 503 if the database is unavailable.
-// This gives us a meaningful database readiness check rather than simply checking whether the server process is alive.

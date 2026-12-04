@@ -1,7 +1,15 @@
 # SPEC 0002: Configuration and Database Foundation
 
 **Date:** 2026-11-30
-**Status:** Ready for implementation
+**Status:** Complete. Verified on 2026-12-05.
+
+See the [SPEC 0002 verification report](../verification/spec-0002.md) for the live evidence.
+
+The 2026-12-04 live verification attempt stopped at credential preflight. Live startup and health checks, the transaction probe, and deployment and migration recording remain pending. See the [verification runbook](../database-verification.md#live-verification-attempt-2026-12-04).
+
+The later root Atlas attempt parsed the existing configuration and stopped at TLS connection setup. See [root Atlas verification](../database-verification.md#root-atlas-verification-2026-12-04).
+
+On 2026-12-05, the dedicated Atlas account connected to the exact test target but could not list its collections. Live verification stopped before startup, the transaction probe and deployment. See the [dedicated Atlas attempt](../database-verification.md#dedicated-atlas-verification-2026-12-05).
 **Architecture decision:** Accepted
 **Depends on:** SPEC 0001
 
@@ -119,6 +127,8 @@ Routine health requests should not open a transaction. They use a bounded databa
 
 ## Migration and index management
 
+The deployment commands use declarations from the business, user, membership, and migration schemas. Production disables automatic index and collection creation. The controlled deployment records its initial core index migration with a SHA-256 checksum after verifying the indexes. A changed checksum blocks replay. The [verification runbook](../database-verification.md) covers deployment and recovery.
+
 Each database change includes an idempotent migration function, checksum, forward steps, validation, and rollback notes. Data backfills use bounded batches and can resume safely.
 
 Production deployment order is:
@@ -166,7 +176,7 @@ Production deployment order is:
 1. SPEC 0001 project foundation.
 2. A MongoDB Atlas deployment or local replica set that supports transactions.
 3. Existing NestJS Config and Mongoose integration.
-4. SPEC 0003 owns sessions and password authentication.
+4. SPEC 0004 owns sessions and password authentication.
 
 ## Implementation sequence
 

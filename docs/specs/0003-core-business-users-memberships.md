@@ -1,9 +1,19 @@
-# SPEC 0010: Core Business, Users, and Memberships
+# SPEC 0003: Core Business, Users, and Memberships
 
 **Date:** 2026-11-30
-**Status:** Ready for implementation
+**Status:** Live persistence and public HTTP verified. Full specification verification pending.
+
+See the [SPEC 0003 verification report](../verification/spec-0003.md) for the passing persistence checks and remaining acceptance criteria.
 **Architecture decision:** Accepted
-**Depends on:** SPEC 0002. Protected endpoints also depend on a completed SPEC 0003.
+**Depends on:** SPEC 0002. Protected endpoints also depend on a completed SPEC 0004.
+
+The [database verification runbook](../database-verification.md) covers the index deployment and verification required by AC-9. HTTP and staff linkage criteria follow the dependencies below.
+
+The 2026-12-04 live verification attempt stopped at credential preflight. The eight core persistence integration cases and live index verification remain pending. See the [attempt record](../database-verification.md#live-verification-attempt-2026-12-04).
+
+The suite now supports explicitly opting in to the fixed isolated database `salon_test_001` on the existing Atlas cluster. The first root Atlas run remains blocked at TLS connection setup. See [root Atlas verification](../database-verification.md#root-atlas-verification-2026-12-04).
+
+The 2026-12-05 dedicated Atlas account attempt stopped before the suite could verify target emptiness because Atlas denied collection listing. See the [dedicated Atlas attempt](../database-verification.md#dedicated-atlas-verification-2026-12-05).
 
 ## Summary
 
@@ -25,7 +35,7 @@ Implement the minimum data contracts needed to identify a salon, configure its o
 
 ## Non goals
 
-1. No session, password recovery, or CSRF implementation beyond the fields SPEC 0003 requires.
+1. No session, password recovery, or CSRF implementation beyond the fields SPEC 0004 requires.
 2. No standalone guest customer collection.
 3. No service, staff, schedule, appointment, or payment schema.
 4. No multi branch hierarchy.
@@ -56,6 +66,8 @@ Implement the minimum data contracts needed to identify a salon, configure its o
 | `updatedByUserId` | ObjectId or null | no | Protected update actor |
 | `createdAt` | Date | yes | UTC timestamp |
 | `updatedAt` | Date | yes | UTC timestamp |
+
+The configured booking horizon defaults to 30 days and can differ by business. The existing nested address and branding fields are approved.
 
 ### User
 
@@ -160,7 +172,7 @@ Every protected query uses both `_id` and trusted `businessId` where the resourc
 | `OWNER` | All business settings, ownership changes, catalogue, staff, appointments, customers, payments, reviews, notifications, and reports |
 | `MANAGER` | Daily settings, catalogue, staff schedules, appointments, customers, manual payments, reviews, notifications, and reports, but not owner role changes |
 | `RECEPTIONIST` | Appointments, customer lookup, and manual payment recording, but not refunds, catalogue, staff, or critical settings |
-| `STAFF` | Own assigned appointments, own schedule read, and only the appointment transitions named in SPEC 0012 |
+| `STAFF` | Own assigned appointments, own schedule read, and only the appointment transitions named in SPEC 0006 |
 | `CUSTOMER` | Own account and own eligible appointments through authenticated customer routes |
 
 An actor with several active roles receives the union. Resource ownership restrictions still apply to `STAFF` and `CUSTOMER` actions.
@@ -175,7 +187,7 @@ An actor with several active roles receives the union. Resource ownership restri
 | `GET` | `/api/v1/admin/memberships` | Paginated business membership list |
 | `POST` | `/api/v1/admin/memberships` | Attach or invite a global user |
 | `PATCH` | `/api/v1/admin/memberships/:id` | Change roles or status |
-| `GET` | `/api/v1/auth/me` | Return the user and active memberships through SPEC 0003 |
+| `GET` | `/api/v1/auth/me` | Return the user and active memberships through SPEC 0004 |
 
 ## Security requirements
 
@@ -187,7 +199,7 @@ An actor with several active roles receives the union. Resource ownership restri
 6. Owner role changes append actor and time metadata.
 7. User contact search is restricted to authorized business operations.
 8. Role and status history is append only and cannot be edited through the API.
-9. Protected route implementation remains blocked until SPEC 0003 defines authentication, session, and active membership resolution.
+9. Protected route implementation remains blocked until SPEC 0004 defines authentication, session, and active membership resolution.
 
 ## Acceptance criteria
 
@@ -221,15 +233,19 @@ An actor with several active roles receives the union. Resource ownership restri
 ## Dependencies
 
 1. SPEC 0002 database foundation.
-2. SPEC 0003 authentication and session contracts before protected routes are implemented.
-3. SPEC 0011 supplies `staffProfiles` for optional membership linkage.
+2. SPEC 0004 authentication and session contracts before protected routes are implemented.
+3. SPEC 0005 supplies `staffProfiles` for optional membership linkage.
 
-The membership schema may carry a nullable staff profile reference before SPEC 0011 exists. Application code must not activate a `STAFF` role until that schema is available. The persistence portion of this specification may proceed before SPEC 0003, but protected HTTP work may not.
+The membership schema may carry a nullable staff profile reference before SPEC 0005 exists. Application code must not activate a `STAFF` role until that schema is available. The persistence portion of this specification may proceed before SPEC 0004, but protected HTTP work may not.
+
+The public business route depends only on SPEC 0002. Protected business and membership routes and their role checks remain SPEC 0003 requirements that can be wired only after SPEC 0004 supplies authentication, CSRF, and trusted active membership resolution. `GET /api/v1/auth/me` is owned by SPEC 0004.
+
+SPEC 0006 owns guest appointment creation and verifies that it leaves user and membership records untouched (AC-7). The core soft-deactivation invariant belongs here (AC-8). Verifying that real appointment and payment references survive those changes requires the models and history flows in SPEC 0006 and SPEC 0007. The original acceptance criteria remain open until that evidence exists.
 
 ## Implementation sequence
 
 1. Add business schema, settings value objects, validation, and indexes.
-2. Add user schema aligned with SPEC 0003 identity requirements.
+2. Add user schema aligned with SPEC 0004 identity requirements.
 3. Add membership schema and trusted business context types.
 4. Implement business bootstrap with the first owner transaction.
 5. Implement public business projection.
@@ -251,5 +267,8 @@ Embedded service categories and opening hours keep the initial collection set sm
 
 1. Whether users may hold more than one staff profile in the same business.
 2. Whether ownership transfer requires an additional approval step.
-3. Invitation token and expiry behavior in SPEC 0003.
-4. Final address structure for the first commercial salon.
+3. Invitation token and expiry behavior in SPEC 0004.
+
+## Renumbering history
+
+This specification was previously SPEC 0010. It also preserves the useful history from the superseded SPEC 0004 business management placeholder: business identity, users, memberships, roles, and tenant scope were separated from services, staff profiles, eligibility, and schedules, which now belong to SPEC 0005.

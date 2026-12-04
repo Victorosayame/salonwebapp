@@ -9,16 +9,26 @@ describe('AppController', () => {
   let appController: AppController;
   const ping = jest.fn<() => Promise<{ ok: number }>>();
 
+  const mockDb = {
+    admin: jest.fn(() => ({ ping })),
+    collection: () => ({ insertOne: jest.fn(() => Promise.resolve()) }),
+  };
   const mockConnection = {
     readyState: 1,
-    db: {
-      admin: jest.fn(() => ({ ping })),
-    },
+    db: mockDb as typeof mockDb | undefined,
+    startSession: jest.fn(() =>
+      Promise.resolve({
+        startTransaction: jest.fn(),
+        abortTransaction: jest.fn(() => Promise.resolve()),
+        endSession: jest.fn(() => Promise.resolve()),
+      }),
+    ),
   };
 
   beforeEach(async () => {
     jest.clearAllMocks();
     mockConnection.readyState = 1;
+    mockConnection.db = mockDb;
     ping.mockResolvedValue({ ok: 1 });
 
     const app: TestingModule = await Test.createTestingModule({
@@ -33,6 +43,7 @@ describe('AppController', () => {
     }).compile();
 
     appController = app.get<AppController>(AppController);
+    await app.init();
   });
 
   describe('health', () => {
@@ -46,7 +57,7 @@ describe('AppController', () => {
       });
       expect(typeof result.timestamp).toBe('string');
 
-      expect(mockConnection.db.admin).toHaveBeenCalled();
+      expect(mockDb.admin).toHaveBeenCalled();
       expect(ping).toHaveBeenCalled();
     });
 
@@ -80,6 +91,13 @@ describe('AppController', () => {
           database: 'disconnected',
         },
       });
+    });
+
+    it('reports a missing database handle as unavailable', async () => {
+      mockConnection.db = undefined;
+      await expect(appController.getHealth()).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
     });
   });
 });

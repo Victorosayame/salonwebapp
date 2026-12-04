@@ -16,6 +16,8 @@ This workspace contains the NestJS API and its MongoDB connectivity. It owns HTT
 
 ## Commands
 
+Codex runs routine backend checks and records the results. Use only a separately authorized disposable database for persistence tests and index deployment verification. The developer manages credentials and owns dependency approvals, commits, and pushes.
+
 ```bash
 npm run start:dev --workspace=salon-api
 npm run build --workspace=salon-api
@@ -45,6 +47,6 @@ The root environment file is local and ignored. Tests that require a database mu
 
 ## Related specs
 
-See `../docs/specs/0001-project-foundation.md`. Database foundation scope still needs an approved complete specification in `../docs/specs/0002-database-foundation.md`.
+See `../docs/specs/0002-database-foundation.md` for database conventions and `../docs/specs/0003-core-business-users-memberships.md` for the current persistence slice.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

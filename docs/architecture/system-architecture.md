@@ -35,7 +35,7 @@ Controllers and clients must not choose the authorization scope. Service and per
 
 | Module | Responsibility | Primary collections |
 |---|---|---|
-| `auth` | Login, sessions, recovery, and CSRF controls | Defined by SPEC 0003 |
+| `auth` | Login, sessions, recovery, and CSRF controls | Defined by SPEC 0004 |
 | `businesses` | Public identity, settings, categories, hours, and tenant resolution | `businesses` |
 | `users` | Global identities | `users` |
 | `memberships` | Business roles and ownership | `memberships` |

@@ -79,7 +79,7 @@ Guest contact requires name and phone. Email is optional. A guest appointment do
 | `POST` | `/auth/forgot-password` | Request recovery |
 | `POST` | `/auth/reset-password` | Reset with a one time token |
 
-The full session contract belongs to SPEC 0003.
+The full session contract belongs to SPEC 0004.
 
 ## Administrative endpoints
 
@@ -113,7 +113,7 @@ The full session contract belongs to SPEC 0003.
 
 Exact role permissions remain server side policy decisions in the owning specification. `businessId` is never an endpoint input for these routes.
 
-`GET /admin/customers` is a later aggregate view over registered users and normalized appointment contact snapshots. It is not implemented by SPEC 0010 through SPEC 0013 and does not imply a `customers` collection.
+`GET /admin/customers` is a later aggregate view over registered users and normalized appointment contact snapshots. It is not implemented by SPEC 0003 through SPEC 0007 and does not imply a `customers` collection.
 
 ## Write DTO contracts
 

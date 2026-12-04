@@ -76,21 +76,20 @@ salon-platform/
 ├── .nvmrc
 ├── .env.example
 ├── docs/
-├── apps/
-│   ├── web/
-│   └── api/
+├── frontend/
+├── backend/
 └── packages/
     └── shared/
 ```
 
 - Use npm workspaces.
-- Root `package.json` must declare `apps/web`, `apps/api`, and `packages/*` workspaces as appropriate.
+- Root `package.json` must declare `frontend` and `backend` workspaces. Add `packages/*` only when a real shared package is introduced.
 - Use root scripts to provide predictable commands for development, linting, type-checking, testing and builds.
 - Use `npm run typecheck` for workspace TypeScript checks.
 - Keep frontend and backend dependencies in their respective workspace package manifests.
 - Do not create a shared package until there is a real shared contract or utility. The folder may contain a README explaining its intended future use.
 - Commit `package-lock.json`; do not commit `node_modules`, build output, secrets or local environment files.
-- Keep package names scoped and consistent, e.g. `@salon/web` and `@salon/api`.
+- Keep the existing workspace package names consistent: `frontend` and `salon-api`.
 
 ## 6. Frontend rules
 
@@ -149,7 +148,7 @@ Expected route direction (implement only when specified):
 
 A simple “check availability then insert booking” sequence is not safe under concurrent requests.
 
-When booking functionality is implemented, use the approved transaction-backed slot reservation design in `docs/architecture/database-design.md` and `docs/specs/0006-booking-engine.md`. Confirm the MongoDB environment supports transactions. Add unique reservation keys and integration tests for simultaneous overlapping requests. A compound index on booking start/end fields alone does not prevent arbitrary interval overlap.
+When booking functionality is implemented, use the approved transaction-backed slot reservation design in `docs/architecture/database-design.md` and `docs/specs/0006-appointment-engine-slot-reservations.md`. Confirm the MongoDB environment supports transactions. Add unique reservation keys and integration tests for simultaneous overlapping requests. A compound index on booking start/end fields alone does not prevent arbitrary interval overlap.
 
 ## 9. Security rules
 
@@ -191,6 +190,8 @@ Example error:
 ```
 
 ## 11. Testing and quality gates
+
+Codex owns routine verification, including development server checks when relevant. Run the checks, investigate and correct failures, rerun the affected checks, and record results. The developer manages credentials, approves architectural changes and additional dependencies, and owns commits and pushes. Live database mutation requires an explicitly authorized target.
 
 For each task:
 1. Run the narrowest relevant tests.
@@ -285,13 +286,9 @@ When given a task:
   - Known limitations or deferred items.
   - Recommended next task.
 
-## 16. First task
+## 16. Current specification sequence
 
-The first approved implementation task is `docs/specs/0001-project-foundation.md`.
-
-Implement only the repository/workspace foundation, Next.js web scaffold, NestJS API scaffold, shared conventions, health endpoint, environment examples and setup documentation defined by that spec.
-
-Do not implement authentication, business management, booking, dashboard screens or database domain collections during SPEC-0001.
+SPEC 0001 established the project foundation. SPEC 0002 owns the database foundation. Continue in the dependency aligned order listed in `docs/README.md`, and implement only the explicitly assigned specification.
 
 ## Context files
 

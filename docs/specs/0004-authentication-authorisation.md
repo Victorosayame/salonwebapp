@@ -1,7 +1,7 @@
-# SPEC-0005 — Premium Public Website
+# SPEC-0004 — Authentication and Authorisation
 
 **Status:** Planned — not ready for implementation
-**Predecessor:** Complete the preceding numbered specification first.
+**Depends on:** SPEC 0003
 
 This file is a roadmap placeholder. The complete scope, data contracts, API contracts, acceptance criteria, security implications and test plan must be authored and reviewed before implementation begins.
 

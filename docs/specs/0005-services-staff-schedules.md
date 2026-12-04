@@ -1,9 +1,9 @@
-# SPEC 0011: Services, Staff, and Schedules
+# SPEC 0005: Services, Staff, and Schedules
 
 **Date:** 2026-11-30
 **Status:** Ready for implementation
 **Architecture decision:** Accepted
-**Depends on:** SPEC 0002 and SPEC 0010
+**Depends on:** SPEC 0002 and SPEC 0003
 
 ## Summary
 
@@ -152,7 +152,7 @@ Exception types are `DAY_OFF` and `CUSTOM_HOURS`. A custom hours exception repla
 16. A schedule update runs in a transaction, writes the schedule document, and checks future booked slots against the proposed rules.
 17. A change that would invalidate a future booked slot returns `409 SCHEDULE_HAS_FUTURE_APPOINTMENTS`. A separate authorized reschedule or cancellation flow must resolve those appointments first.
 
-Before SPEC 0012, schedule management has no booking data to check. SPEC 0012 must wire the future slot check before booking writes are enabled. Changes to business opening hours use the same protocol across affected staff schedules, writing the schedule documents in staff ObjectId order in the transaction. New schedules and business hours edits also serialize through the business document so a new schedule cannot escape the check. Use the new rules only on and after their effective local date. The initial schedule replacement takes effect on the current business local date and preserves existing appointments.
+Before SPEC 0006, schedule management has no booking data to check. SPEC 0006 must wire the future slot check before booking writes are enabled. Changes to business opening hours use the same protocol across affected staff schedules, writing the schedule documents in staff ObjectId order in the transaction. New schedules and business hours edits also serialize through the business document so a new schedule cannot escape the check. Use the new rules only on and after their effective local date. The initial schedule replacement takes effect on the current business local date and preserves existing appointments.
 
 ## Availability calculation contract
 
@@ -166,9 +166,9 @@ For a requested business local date:
 6. Subtract recurring breaks.
 7. Convert candidate local intervals to UTC with the business timezone.
 8. Apply booking notice and horizon rules.
-9. Hand the bounded interval to SPEC 0012 for slot reservation checks.
+9. Hand the bounded interval to SPEC 0006 for slot reservation checks.
 
-The schedule calculation does not promise a slot. SPEC 0012 obtains ownership through the unique slot reservation index.
+The schedule calculation does not promise a slot. SPEC 0006 obtains ownership through the unique slot reservation index.
 
 Implementation should add `@js-temporal/polyfill` to the backend because the project Node.js 24 runtime does not expose Temporal as a global. Nonexistent local times are rejected. Repeated local times require an explicit offset in the request before conversion.
 
@@ -232,9 +232,9 @@ Implementation should add `@js-temporal/polyfill` to the backend because the pro
 ## Dependencies
 
 1. SPEC 0002 database foundation and index process.
-2. SPEC 0010 businesses, users, memberships, settings, categories, and hours.
+2. SPEC 0003 businesses, users, memberships, settings, categories, and hours.
 3. A later storage decision supplies managed image URLs.
-4. SPEC 0012 consumes these services, profiles, and schedules.
+4. SPEC 0006 consumes these services, profiles, and schedules.
 5. Backend implementation adds `@js-temporal/polyfill` for IANA timezone arithmetic.
 
 ## Implementation sequence
@@ -243,7 +243,7 @@ Implementation should add `@js-temporal/polyfill` to the backend because the pro
 2. Add staff profile schema, eligibility validation, and indexes.
 3. Add staff schedule schema and local interval validators.
 4. Implement reusable schedule resolution without appointment queries.
-5. Implement schedule updates with `If-Match`, a transaction, and future reservation validation once SPEC 0012 exists.
+5. Implement schedule updates with `If-Match`, a transaction, and future reservation validation once SPEC 0006 exists.
 6. Implement protected management services and response mappers.
 7. Implement public catalogue projections.
 8. Add role, tenant isolation, validation, index, concurrency, and timezone tests.
@@ -263,3 +263,7 @@ Service eligibility stored on staff profiles makes staff lookup direct. Updates 
 2. Retention period for past schedule exceptions.
 3. Overnight shifts that cross local midnight.
 4. Service variants, add ons, and resource based capacity beyond staff time.
+
+## Renumbering history
+
+This specification was previously SPEC 0011. It preserves the services, staff profiles, service eligibility, and schedules portion separated from the superseded SPEC 0004 business management placeholder.

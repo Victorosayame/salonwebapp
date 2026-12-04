@@ -1,7 +1,7 @@
-# SPEC-0003 — Authentication and Authorisation
+# SPEC-0009 — Administrative Dashboard
 
 **Status:** Planned — not ready for implementation
-**Predecessor:** Complete the preceding numbered specification first.
+**Depends on:** SPEC 0008
 
 This file is a roadmap placeholder. The complete scope, data contracts, API contracts, acceptance criteria, security implications and test plan must be authored and reviewed before implementation begins.
 
