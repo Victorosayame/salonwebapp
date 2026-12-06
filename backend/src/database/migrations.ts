@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import type { Connection } from 'mongoose';
 
 import {
+  authIndexManifest,
   coreIndexManifest,
   IndexDeploymentError,
   manageCoreIndexes,
+  manageAuthIndexes,
   manageMigrationIndex,
 } from './core-indexes';
 import { migrationCollection, type MigrationRecord } from './migration-record';
@@ -81,7 +83,7 @@ export async function deployDatabaseIndexes(
 ) {
   const records = db.collection<MigrationRecord>(migrationCollection);
   let created = 0;
-  const migration: Migration = {
+  const coreMigration: Migration = {
     id: '0001-core-indexes',
     checksum: createHash('sha256')
       .update(JSON.stringify(coreIndexManifest()))
@@ -91,26 +93,32 @@ export async function deployDatabaseIndexes(
       created += (await manageCoreIndexes(db, 'create')).created;
     },
   };
-  const recorded = await records.findOne({ migrationId: migration.id });
-  if (recorded) assertMigrationChecksum(migration, recorded);
-  if (mode === 'create') {
-    await recordMigration(
-      {
-        find: (migrationId) => records.findOne({ migrationId }),
-        insert: async (record) => {
-          await records.insertOne(record);
-        },
-      },
-      migration,
-      appliedBy,
-    );
+  const authMigration: Migration = {
+    id: '0002-auth-indexes',
+    checksum: createHash('sha256')
+      .update(JSON.stringify(authIndexManifest()))
+      .digest('hex'),
+    apply: async () => {
+      created += (await manageAuthIndexes(db, 'create')).created;
+    },
+  };
+  const store: MigrationStore = {
+    find: (migrationId) => records.findOne({ migrationId }),
+    insert: async (record) => {
+      await records.insertOne(record);
+    },
+  };
+  for (const migration of [coreMigration, authMigration]) {
+    const recorded = await store.find(migration.id);
+    if (recorded) assertMigrationChecksum(migration, recorded);
+    else if (mode === 'verify') {
+      throw new IndexDeploymentError(
+        `Missing migration record: ${migration.id}.`,
+      );
+    } else await recordMigration(store, migration, appliedBy);
   }
   const ledger = await manageMigrationIndex(db, 'verify');
   const core = await manageCoreIndexes(db, 'verify');
-  if (mode === 'verify' && !recorded) {
-    throw new IndexDeploymentError(
-      `Missing migration record: ${migration.id}.`,
-    );
-  }
-  return { created, verified: ledger.verified + core.verified };
+  const auth = await manageAuthIndexes(db, 'verify');
+  return { created, verified: ledger.verified + core.verified + auth.verified };
 }

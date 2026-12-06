@@ -71,15 +71,29 @@ Guest contact requires name and phone. Email is optional. A guest appointment do
 
 ## Authentication endpoints
 
+Phase 1 adds the reusable limiter and validation infrastructure. The auth routes below remain future endpoints. When a policy blocks a request, the API returns `429 AUTH_RATE_LIMITED` and an integer `Retry-After` in seconds without exposing the matched bucket.
+
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/auth/login` | Authenticate an administrative or customer identity |
+| `POST` | `/auth/csrf` | Create a pre-authentication challenge and return its CSRF token |
+| `GET` | `/auth/csrf` | Retrieve the token for the current valid session or challenge without changing it |
+| `POST` | `/auth/login` | Authenticate an administrative identity in SPEC 0004; a later customer account increment may reuse the flow |
+| `POST` | `/auth/2fa/verify` | Complete a pending TOTP login challenge |
+| `POST` | `/auth/2fa/enrolment` | Start TOTP enrolment after password proof |
+| `POST` | `/auth/2fa/enrolment/confirm` | Confirm TOTP and issue recovery codes once |
+| `POST` | `/auth/2fa/recovery` | Use a recovery code to start restricted authenticator replacement |
 | `POST` | `/auth/logout` | Revoke the current session |
 | `GET` | `/auth/me` | Return the current user and active memberships |
+| `GET` | `/auth/sessions` | List the current user's safe session projections |
+| `DELETE` | `/auth/sessions/:sessionId` | Revoke one current-user session |
+| `POST` | `/auth/email-verification/resend` | Request a new verification email with an enumeration-safe response |
+| `POST` | `/auth/email-verification/confirm` | Consume a one-time email verification token |
 | `POST` | `/auth/forgot-password` | Request recovery |
 | `POST` | `/auth/reset-password` | Reset with a one time token |
+| `POST` | `/auth/change-password` | Change the signed-in user's password with fresh proof and revoke prior sessions |
+| `POST` | `/auth/invitations/accept` | Accept an administrative invitation and continue verification |
 
-The full session contract belongs to SPEC 0004.
+Administrative invitation creation, resend, revocation, and session revocation use `/admin/invitations` and `/admin/sessions` routes. The full accepted request, response, status, error, role, and session contract is in [SPEC 0004](../specs/0004-authentication-authorisation.md).
 
 ## Administrative endpoints
 

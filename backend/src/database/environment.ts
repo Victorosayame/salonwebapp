@@ -1,4 +1,8 @@
 import mongoose from 'mongoose';
+import {
+  parseAuthRatePolicies,
+  parseTrustedProxies,
+} from '../rate-limit/rate-limit.config';
 
 export function validateEnvironment(values: Record<string, unknown>) {
   const { NODE_ENV, MONGODB_URI, FRONTEND_ORIGIN, DEFAULT_BUSINESS_SLUG } =
@@ -64,5 +68,21 @@ export function validateEnvironment(values: Record<string, unknown>) {
     FRONTEND_ORIGIN,
     MONGODB_SERVER_SELECTION_TIMEOUT_MS: timeout,
     MONGODB_AUTO_INDEX: NODE_ENV === 'development' && autoIndex === 'true',
+    AUTH_RATE_LIMIT_POLICIES: parseAuthRatePolicies(
+      values.AUTH_RATE_LIMIT_POLICIES_JSON,
+    ),
+    AUTH_RATE_LIMIT_HMAC_KEY: optionalAuthKey(values.AUTH_RATE_LIMIT_HMAC_KEY),
+    TRUSTED_PROXY_CIDRS: parseTrustedProxies(values.TRUSTED_PROXY_CIDRS),
   };
+}
+
+function optionalAuthKey(raw: unknown): Buffer | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  if (typeof raw === 'string' && /^[A-Za-z0-9_-]{43}$/.test(raw)) {
+    const key = Buffer.from(raw, 'base64url');
+    if (key.length === 32 && key.toString('base64url') === raw) return key;
+  }
+  throw new Error(
+    'AUTH_RATE_LIMIT_HMAC_KEY must be a base64url encoded 32 byte key.',
+  );
 }

@@ -411,9 +411,11 @@ All persisted amounts use integer kobo. Percentages use integer basis points, wh
 4. Payment corrections use new records or controlled status transitions. They do not overwrite successful transaction evidence.
 5. Membership role and status changes append prior values, new values, actor, reason, event id, and UTC time.
 6. Mutable protected records store actor identifiers where an actor exists.
-7. Full audit log retention is a later decision. The initial model provides actor fields and embedded lifecycle histories for the required operations.
+7. SPEC 0004 adds a dedicated append only `authSecurityEvents` collection for authentication and authorization security events. A general audit log for all other business operations remains a later decision.
 
 ## Index and migration management
+
+SPEC 0004 Phase 1 registers nine authentication collections in migration `0002-auth-indexes`. The core manifest and checksum remain owned by `0001-core-indexes`. The `authRateLimits` collection uses a unique index on policy purpose, HMAC subject hash and window start, plus a TTL index on `expiresAt`. The limiter enforces expiry independently of TTL deletion.
 
 Development may create indexes through explicit setup commands. Production uses `autoIndex: false`. Each schema change must include an idempotent migration or index step, an expected index list, and a rollback note.
 
@@ -444,4 +446,4 @@ Migrations must be safe to resume. Destructive field removal requires a separate
 3. The payment gateway and its webhook event model.
 4. The email provider and retry schedule.
 5. Whether review publication is automatic or requires moderation.
-6. Whether a separate append only audit log collection is required before a later compliance target.
+6. Whether a general append only audit log beyond SPEC 0004 authentication security events is required before a later compliance target.

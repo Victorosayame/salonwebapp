@@ -37,6 +37,8 @@ Database readiness must return HTTP 503 when MongoDB is unavailable and must nev
 
 Keep controllers thin and keep readiness logic in the service layer.
 
+Keep authentication indexes in `0002-auth-indexes` and preserve the core manifest and checksum. Auth policies use `RateLimitService` rather than the counter model. See the [Phase 1 runbook](../docs/verification/spec-0004-phase-1.md).
+
 ## Gotchas
 
 The default Mongoose connection token must come from the installed NestJS Mongoose integration. Do not guess or duplicate its string value.

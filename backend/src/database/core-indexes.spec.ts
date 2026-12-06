@@ -5,6 +5,7 @@ import {
   indexDifferences,
   indexFailure,
   manageCoreIndexes,
+  manageAuthIndexes,
 } from './core-indexes';
 
 describe('controlled index deployment', () => {
@@ -71,5 +72,28 @@ describe('controlled index deployment', () => {
     expect(error.message).toContain('Duplicate data');
     expect(error.message).toContain('users.user_email_unique');
     expect(error.message).not.toContain('private@example.test');
+  });
+
+  it('recognizes an exact named partial sibling and reports only the other index missing (AC-15)', async () => {
+    const db = {
+      collection: (name: string) => ({
+        indexes: () =>
+          Promise.resolve(
+            name === 'totpCredentials'
+              ? [
+                  {
+                    name: 'auth_totp_pending_user_unique',
+                    key: { userId: 1 },
+                    unique: true,
+                    partialFilterExpression: { status: 'PENDING' },
+                  },
+                ]
+              : [],
+          ),
+      }),
+    } as unknown as NonNullable<Connection['db']>;
+    await expect(manageAuthIndexes(db, 'verify')).rejects.toThrow(
+      /Missing indexes:.*auth_totp_active_user_unique/,
+    );
   });
 });

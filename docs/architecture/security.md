@@ -2,24 +2,33 @@
 
 ## Authentication
 - Argon2id password hashing.
-- Opaque cryptographically random session token.
-- Store only token hash.
+- Email verification before protected administrative access.
+- Invitation based administrative account creation.
+- Mandatory TOTP for `OWNER`, `MANAGER`, and `STAFF`.
+- Encrypted TOTP secrets, one time hashed recovery codes, replay prevention, and rate limiting.
+- Opaque cryptographically random server managed session credentials.
+- Store only session verifier hashes.
 - HTTP-only, Secure-in-production and appropriate SameSite cookies.
 - Session expiry and revocation.
-- Rotate session identifiers after authentication and privilege changes.
+- Issue fresh session identifiers after authentication. Membership role changes revoke affected sessions and require fresh authentication.
 - CSRF protection for cookie-authenticated state-changing requests.
 
+The accepted login, verification, invitation, recovery, TOTP, session, CSRF, and security event design is in [SPEC 0004](../specs/0004-authentication-authorisation.md).
+
 ## Authorisation
-Roles: `OWNER`, `MANAGER`, `STAFF`.
-- Owner: full business access.
-- Manager: daily operations with restricted critical settings.
-- Staff: assigned appointments and explicitly permitted actions.
+Administrative policy is centred on `OWNER`, `MANAGER`, and `STAFF`. The persistence model also retains the SPEC 0003 `RECEPTIONIST` and `CUSTOMER` roles.
+- Owner: full business access, subject to last owner protection and recent reauthentication for sensitive security operations.
+- Manager: daily operations and invitations for receptionist and staff roles, with no owner or manager role administration.
+- Staff: assigned appointments, own schedule, own sessions, and explicitly permitted actions.
+- Receptionist and customer permissions remain limited to the SPEC 0003 baseline and later owning specifications. They do not inherit staff permissions.
 - Enforce permissions and `businessId` scope in backend guards/policies and service methods.
+- Resolve roles from a live active membership on every protected request.
 - Never rely on hidden frontend navigation as authorisation.
 
 ## API protection
 - DTO validation.
-- Rate limits for login, recovery and public booking.
+- SPEC 0004 uses a reusable NestJS rate limiter with configurable endpoint, IP and account policies, an atomic MongoDB store behind an interface, explicit trusted ingress, and `429` responses with `Retry-After`. Public booking rate limits remain in their owning specification.
+- Phase 1 counts admitted attempts before credential work. Bucket keys use HMAC, and forwarding headers influence IP limits only through configured trusted proxy ingress.
 - CORS allowlist.
 - Request IDs.
 - Safe error responses.

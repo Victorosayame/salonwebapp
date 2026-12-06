@@ -5,6 +5,8 @@ import { BusinessSchema } from '../businesses/business.schema';
 import { MembershipSchema } from '../memberships/membership.schema';
 import { UserSchema } from '../users/user.schema';
 import { MigrationRecordSchema } from './migration-record';
+import { authModels } from '../auth/auth.schemas';
+import { RateLimitSchema } from '../rate-limit/rate-limit.schema';
 
 type Database = NonNullable<Connection['db']>;
 type IndexMode = 'create' | 'verify';
@@ -22,6 +24,10 @@ interface IndexDefinition {
 }
 
 const schemas = [BusinessSchema, UserSchema, MembershipSchema];
+const authSchemas = [
+  ...authModels.map(({ schema }) => schema),
+  RateLimitSchema,
+];
 
 export class IndexDeploymentError extends Error {}
 
@@ -125,12 +131,25 @@ async function inspectIndexes(db: Database, selectedSchemas: Schema[]) {
         throw indexFailure(error, collectionName);
       });
 
-    for (const expected of declaredIndexes(schema)) {
+    const declared = declaredIndexes(schema);
+    for (const expected of declared) {
       const { key, options, name } = expected;
       const target = `${collectionName}.${name}`;
       const actual =
         indexes.find((index) => index.name === name) ??
-        indexes.find((index) => sameKeys(key, index.key));
+        indexes.find(
+          (index) =>
+            sameKeys(key, index.key) &&
+            !declared.some(
+              (sibling) =>
+                sibling.name !== name &&
+                sibling.name === index.name &&
+                indexDifferences(
+                  { ...sibling.options, key: sibling.key, name: sibling.name },
+                  index,
+                ).length === 0,
+            ),
+        );
 
       if (!actual) {
         missing.push({ ...expected, collection, target });
@@ -184,12 +203,23 @@ export function manageCoreIndexes(db: Database, mode: IndexMode) {
   return manageIndexes(db, mode, schemas);
 }
 
+export function manageAuthIndexes(db: Database, mode: IndexMode) {
+  return manageIndexes(db, mode, authSchemas);
+}
+
 export function manageMigrationIndex(db: Database, mode: IndexMode) {
   return manageIndexes(db, mode, [MigrationRecordSchema]);
 }
 
 export function coreIndexManifest() {
   return schemas.map((schema) => ({
+    collection: schema.get('collection'),
+    indexes: declaredIndexes(schema),
+  }));
+}
+
+export function authIndexManifest() {
+  return authSchemas.map((schema) => ({
     collection: schema.get('collection'),
     indexes: declaredIndexes(schema),
   }));

@@ -1,11 +1,16 @@
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { abortOnError: false });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    abortOnError: false,
+  });
 
   const configService = app.get(ConfigService);
+  const proxies = configService.getOrThrow<string[]>('TRUSTED_PROXY_CIDRS');
+  app.set('trust proxy', proxies.length ? proxies : false);
 
   // API versioning
   app.setGlobalPrefix('api/v1');
@@ -15,7 +20,8 @@ async function bootstrap() {
     origin: configService.getOrThrow<string>('FRONTEND_ORIGIN'),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
+    exposedHeaders: ['Retry-After'],
   });
 
   const port = configService.getOrThrow<number>('API_PORT');

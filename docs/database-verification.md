@@ -1,5 +1,13 @@
 # Database verification for SPEC 0002 and SPEC 0003
 
+For the separate authentication migration and guarded counter tests, see the [SPEC 0004 Phase 1 runbook](verification/spec-0004-phase-1.md). The auth suite uses only its dedicated URI opt-in and accepts only an explicitly named disposable database.
+
+For the 2026-12-06 authentication verification, the authorized target is `salon_test_002`. Load `CORE_PERSISTENCE_TEST_MONGODB_URI` from the root `.env` and compare its explicit URI path and driver-selected database to the authorized name. Compare the development database name locally without connecting. Authenticate, list collections successfully, confirm emptiness and verify a read-only transaction before any claim, write probe or migration. If a check fails, stop the live run. The earlier code `8000` collection-list denial was cleared after the credential received scoped `readWrite` access. Leave `salon_test_001` intact.
+
+When the authorization asks to retain live indexes and migration records, use a guarded runner that calls the compiled transaction probe, migration runner, index verifier, and rate-limit adapter directly. The existing disposable Jest suite tears down its collections, so use it only for an empty target where that teardown is authorized. In the retaining run, cleanup verifies the claim and removes only this run's counter identities and the marker collection it created. Verify the final collection list and document counts. A successfully migrated retained target will fail the empty-database guard for any subsequent fresh disposable run.
+
+The authorized retaining run on 2026-12-06 passed on `salon_test_002`. The target now retains 13 collections, 39 required named indexes, and the two migration records. Cleanup left zero unexpected documents. See the [Phase 1 report](verification/spec-0004-phase-1.md#2026-12-06-authorized-live-run-after-the-access-correction) for checksum and concurrency evidence.
+
 Codex runs routine checks from the repository root and records the results here. Live checks require developer authorization and a dedicated disposable MongoDB target.
 
 ## Backend checks
@@ -26,7 +34,7 @@ npm.cmd run db:indexes:create --workspace=salon-api
 Remove-Item Env:MONGODB_INDEX_URI, Env:MONGODB_INDEX_DATABASE
 ```
 
-The probe inserts a temporary migration record and aborts the transaction. Index commands verify eight core indexes and the unique migration ID index. A second create run reports zero created. Verification checks names, ordered keys, uniqueness, partial filters, and the recorded checksum. On an empty database verification reports missing indexes and exits with status 1.
+The probe inserts a temporary migration record and aborts the transaction. The Phase 1 build expects 39 indexes: eight core indexes, the unique migration ID index, and 30 authentication indexes. A second create run reports zero created. Verification checks names, ordered keys, uniqueness, partial filters, TTL settings, and both migration checksums. On an empty database verification reports missing migration or index state and exits with status 1.
 
 Creation stops for conflicting definitions, duplicate data, or a changed recorded checksum. Successfully created indexes stay in place after a later failure. Correct the database issue and retry an unrecorded migration. If the migration already ran, a missing index fails verification and requires a reviewed repair. Keep the initial migration definition stable and use a new migration ID for future schema changes. Leave existing indexes in place for rollback unless a separate reviewed change removes one. Command output omits server error text, duplicate values, and the connection URI.
 
