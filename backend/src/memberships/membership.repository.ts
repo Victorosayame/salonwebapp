@@ -35,6 +35,17 @@ export class MembershipRepository {
       .exec();
   }
 
+  findActiveByUser(
+    userId: Types.ObjectId,
+    session?: ClientSession,
+  ): Promise<MembershipDocument[]> {
+    return this.membershipModel
+      .find({ userId, status: MembershipStatus.Active })
+      .sort({ businessId: 1 })
+      .session(session ?? null)
+      .exec();
+  }
+
   findOwnerMembershipsForUser(
     userId: Types.ObjectId,
     session: ClientSession,

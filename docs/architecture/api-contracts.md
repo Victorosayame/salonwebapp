@@ -71,7 +71,9 @@ Guest contact requires name and phone. Email is optional. A guest appointment do
 
 ## Authentication endpoints
 
-Phase 1 adds the reusable limiter and validation infrastructure. The auth routes below remain future endpoints. When a policy blocks a request, the API returns `429 AUTH_RATE_LIMITED` and an integer `Retry-After` in seconds without exposing the matched bucket.
+Phase 2 wires `POST /auth/csrf`, `GET /auth/csrf`, `POST /auth/login`, `POST /auth/2fa/verify`, `GET /auth/me`, and `POST /auth/logout`. The remaining routes describe later phases. When a policy blocks a request, the API returns `429 AUTH_RATE_LIMITED` and an integer `Retry-After` in seconds without exposing the matched bucket.
+
+Browser callers use credentialed requests from the configured frontend origin. Auth writes use JSON and send the CSRF value in `X-CSRF-Token` after bootstrap. Keep the value in memory. Fetch it again with `GET /auth/csrf` after a reload or cookie transition. Existing verified administrative users can complete an enrolled TOTP factor. The `ENROL_TOTP` response grants a restricted challenge for the later enrolment workflow.
 
 | Method | Route | Purpose |
 |---|---|---|

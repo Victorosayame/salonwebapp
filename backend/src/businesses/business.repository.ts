@@ -29,6 +29,12 @@ export class BusinessRepository {
       .exec();
   }
 
+  findActiveByIds(ids: Types.ObjectId[]): Promise<BusinessDocument[]> {
+    return this.businessModel
+      .find({ _id: { $in: ids }, status: BusinessStatus.Active })
+      .exec();
+  }
+
   async incrementOwnerChangeVersion(
     businessId: Types.ObjectId,
     session: ClientSession,

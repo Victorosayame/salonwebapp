@@ -15,7 +15,7 @@
 - [0001 Project foundation](specs/0001-project-foundation.md) — implemented and manually verified.
 - [0002 Database foundation](specs/0002-database-foundation.md) — complete and verified.
 - [0003 Core business, users and memberships](specs/0003-core-business-users-memberships.md) — live persistence and public HTTP verified, full specification verification pending.
-- [0004 Authentication and authorisation](specs/0004-authentication-authorisation.md) — architecture accepted, Phase 1 [implementation and verification](verification/spec-0004-phase-1.md).
+- [0004 Authentication and authorisation](specs/0004-authentication-authorisation.md) — architecture accepted. See the [Phase 1 foundation report](verification/spec-0004-phase-1.md) and [Phase 2 sign-in and session report](verification/spec-0004-phase-2.md).
 - [0005 Services, staff and schedules](specs/0005-services-staff-schedules.md) — ready for implementation after its prerequisites.
 - [0006 Appointment engine and slot reservations](specs/0006-appointment-engine-slot-reservations.md) — ready for implementation after its prerequisites.
 - [0007 Payments, reviews and notifications](specs/0007-payments-reviews-notifications.md) — ready for implementation after its prerequisites.

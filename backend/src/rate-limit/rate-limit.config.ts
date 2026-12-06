@@ -8,6 +8,7 @@ const defaults = {
   totpVerification: [5, 60],
   recoveryCodeVerification: [5, 60],
   invitationCreation: [10, 3600],
+  csrfBootstrap: [60, 900],
 } as const;
 
 export type AuthRatePolicy = keyof typeof defaults;

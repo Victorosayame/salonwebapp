@@ -39,6 +39,8 @@ Keep controllers thin and keep readiness logic in the service layer.
 
 Keep authentication indexes in `0002-auth-indexes` and preserve the core manifest and checksum. Auth policies use `RateLimitService` rather than the counter model. See the [Phase 1 runbook](../docs/verification/spec-0004-phase-1.md).
 
+Use the shared HTTP setup for authentication integration tests. Follow the [retaining auth runbook](../docs/verification/spec-0004-phase-2.md) for Atlas tests that preserve indexed collections and the migration ledger.
+
 ## Gotchas
 
 The default Mongoose connection token must come from the installed NestJS Mongoose integration. Do not guess or duplicate its string value.

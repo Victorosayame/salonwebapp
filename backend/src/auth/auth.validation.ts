@@ -1,7 +1,7 @@
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { isEmail } from 'class-validator';
 import { parseCookie } from 'cookie';
-import { parseOpaqueToken } from './auth.crypto';
+import { parseOpaqueCredential, parseOpaqueToken } from './auth.crypto';
 
 export function createAuthValidationPipe(): ValidationPipe {
   return new ValidationPipe({
@@ -35,4 +35,17 @@ export function readAuthCookie(header: string | undefined, name: string) {
   if (occurrences.length !== 1) return null;
   const value = parseCookie(header, { decode: (raw) => raw })[name];
   return value ? parseOpaqueToken(value) : null;
+}
+
+export function readRawAuthCookie(
+  header: string | undefined,
+  name: string,
+): string | null {
+  if (!header) return null;
+  const occurrences = header
+    .split(';')
+    .filter((pair) => pair.split('=', 1)[0].trim() === name);
+  if (occurrences.length !== 1) return null;
+  const value = parseCookie(header, { decode: (raw) => raw })[name];
+  return value && parseOpaqueCredential(value) ? value : null;
 }

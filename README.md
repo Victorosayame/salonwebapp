@@ -85,4 +85,6 @@ npm run build --workspace=salon-api
 
 Codex runs routine tests, lint, type checks, builds, and relevant server checks. The unit and HTTP integration suites use test providers without Atlas. Live database verification requires an explicitly authorized target. The developer manages credentials, approves dependency and architecture changes, and owns commits and pushes.
 
+The API requires the authentication HMAC keys and TOTP keyring documented in `.env.example`. Use separate, randomly generated 32 byte keys encoded as unpadded base64url. See the [Phase 2 verification report](docs/verification/spec-0004-phase-2.md) for the retaining Atlas test command.
+
 The SPEC 0003 transaction integration suite is opt in. See the [database verification runbook](docs/database-verification.md) for the PowerShell commands, dedicated test database setup, and index deployment procedure.

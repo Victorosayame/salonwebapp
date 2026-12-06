@@ -242,7 +242,13 @@ export const TotpCredentialSchema = new Schema(
     algorithm: { ...choice(['SHA1']), default: 'SHA1' },
     digits: { type: Number, enum: [6], default: 6, required: true },
     period: { type: Number, enum: [30], default: 30, required: true },
-    lastAcceptedStep: { ...count, required: false, default: null },
+    lastAcceptedStep: {
+      ...count,
+      required: false,
+      default: null,
+      validate: (value: number | null) =>
+        value === null || Number.isInteger(value),
+    },
     failureCount: { ...count, default: 0 },
     blockedUntil: nullableDate,
     activatedAt: nullableDate,

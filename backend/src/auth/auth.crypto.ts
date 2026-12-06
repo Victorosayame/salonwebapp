@@ -2,6 +2,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
@@ -45,6 +46,42 @@ export function parseOpaqueToken(
   )
     return null;
   return { selector, verifierHash: hashVerifier(verifier) };
+}
+
+export function parseOpaqueCredential(value: string): {
+  selector: string;
+  verifier: string;
+  verifierHash: Buffer;
+} | null {
+  const parsed = parseOpaqueToken(value);
+  if (!parsed) return null;
+  const [selector, verifier] = value.split('.');
+  return { selector, verifier, verifierHash: parsed.verifierHash };
+}
+
+export function deriveCsrfToken(
+  kind: 'challenge' | 'session',
+  credential: string,
+  key: Buffer,
+): string {
+  const parsed = parseOpaqueCredential(credential);
+  if (!parsed || key.length !== 32) throw new Error('Invalid CSRF inputs.');
+  const context = Buffer.from(`salon-csrf-v1:${kind}`, 'ascii');
+  const selector = Buffer.from(parsed.selector, 'ascii');
+  const verifier = Buffer.from(parsed.verifier, 'ascii');
+  const length = (value: Buffer) => {
+    const output = Buffer.allocUnsafe(4);
+    output.writeUInt32BE(value.length);
+    return output;
+  };
+  return createHmac('sha256', key)
+    .update(length(context))
+    .update(context)
+    .update(length(selector))
+    .update(selector)
+    .update(length(verifier))
+    .update(verifier)
+    .digest('base64url');
 }
 
 export function hashVerifier(verifier: string): Buffer {

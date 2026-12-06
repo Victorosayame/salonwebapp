@@ -1,4 +1,5 @@
 import mongoose, { type Connection, Types } from 'mongoose';
+import { randomBytes } from 'node:crypto';
 import { deployDatabaseIndexes } from '../src/database/migrations';
 import {
   migrationCollection,
@@ -23,30 +24,20 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
 (uri ? describe : describe.skip)(
   'SPEC 0004 disposable MongoDB (AC-12, AC-15, AC-16)',
   () => {
-    const claimCollection = 'authPhaseOneTestClaim';
+    const claimCollection = 'authSecurityEvents';
     const claim = new Types.ObjectId();
-    const ownedCollections = [
-      migrationCollection,
-      'businesses',
-      'users',
-      'memberships',
-      'authSessions',
-      'authChallenges',
-      'emailVerificationTokens',
-      'passwordResetTokens',
-      'authInvitations',
-      'totpCredentials',
-      'totpRecoveryCodes',
-      'authRateLimits',
-      'authSecurityEvents',
-    ];
     let connection: Connection | undefined;
-    let ownsDatabase = false;
+    let migrationBaseline: MigrationRecord[] = [];
+    const rateLimitKeys: Buffer[] = [];
 
     beforeAll(async () => {
       if (!uri || uri === process.env.MONGODB_URI)
         throw new Error('Use a dedicated test URI.');
       const name = isolatedTestDatabaseName(uri);
+      if (name !== process.env.AUTH_PERSISTENCE_TEST_DATABASE)
+        throw new Error(
+          'Set AUTH_PERSISTENCE_TEST_DATABASE to the exact authorized name.',
+        );
       const client = new mongoose.mongo.MongoClient(uri);
       if (client.options.dbName !== name)
         throw new Error('Driver database differs from the test target.');
@@ -64,19 +55,36 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
         autoIndex: false,
         serverSelectionTimeoutMS: 10_000,
         connectTimeoutMS: 5_000,
-        timeoutMS: 10_000,
+        socketTimeoutMS: 10_000,
       });
       await connection.asPromise();
       const db = connection.db!;
+      if (db.databaseName !== name)
+        throw new Error('The driver selected an unexpected test target.');
+      await deployDatabaseIndexes(db, 'verify', 'auth-retaining-preflight');
+      migrationBaseline = await db
+        .collection<MigrationRecord>(migrationCollection)
+        .find()
+        .sort({ migrationId: 1 })
+        .toArray();
       if (
-        db.databaseName !== name ||
-        (await db.listCollections({}, { nameOnly: true }).toArray()).length
-      ) {
-        throw new Error('The intended test target must be empty.');
-      }
-      await db.createCollection(claimCollection);
-      await db.collection(claimCollection).insertOne({ _id: claim });
-      ownsDatabase = true;
+        migrationBaseline.map((record) => record.migrationId).join(',') !==
+        '0001-core-indexes,0002-auth-indexes'
+      )
+        throw new Error(
+          'The authorized target is missing required migrations.',
+        );
+      await db.collection(claimCollection).insertOne({
+        _id: claim,
+        eventType: 'TEST_RUN_CLAIMED',
+        reasonCode: 'SPEC_0004_PHASE_2',
+        outcome: 'SUCCESS',
+        severity: 'INFO',
+        requestId: `spec-0004-phase-2-${claim.toHexString()}`,
+        occurredAt: new Date(),
+        expiresAt: new Date(Date.now() + 60 * 60_000),
+        schemaVersion: 1,
+      });
       await probeTransactions(connection);
     }, 30_000);
 
@@ -85,31 +93,36 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
       try {
         const db = connection.db;
         if (
-          !ownsDatabase ||
           !db ||
           !(await db.collection(claimCollection).findOne({ _id: claim }))
         )
           return;
-        const records = await db
-          .listCollections({}, { nameOnly: true })
-          .toArray();
-        for (const { name } of records) {
-          if (ownedCollections.includes(name)) await db.dropCollection(name);
-        }
-        await db.dropCollection(claimCollection);
+        if (rateLimitKeys.length)
+          await db
+            .collection('authRateLimits')
+            .deleteMany({ keyHash: { $in: rateLimitKeys } });
+        await db.collection(claimCollection).deleteOne({ _id: claim });
+        expect(
+          await db
+            .collection<MigrationRecord>(migrationCollection)
+            .find()
+            .sort({ migrationId: 1 })
+            .toArray(),
+        ).toEqual(migrationBaseline);
+        await deployDatabaseIndexes(db, 'verify', 'auth-retaining-postflight');
       } finally {
         await connection.close();
       }
     }, 30_000);
 
-    it('deploys distinct stable core and auth manifests and replays with no new indexes', async () => {
+    it('preserves distinct stable core and auth manifests and replays with no new indexes', async () => {
       const db = connection!.db!;
       const first = await deployDatabaseIndexes(
         db,
-        'create',
-        'auth-phase-one-test',
+        'verify',
+        'auth-phase-two-test',
       );
-      expect(first.created).toBeGreaterThan(0);
+      expect(first.created).toBe(0);
       const migrations = db.collection<MigrationRecord>(migrationCollection);
       const before = await migrations.find().sort({ migrationId: 1 }).toArray();
       expect(before.map((record) => record.migrationId)).toEqual([
@@ -117,10 +130,10 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
         '0002-auth-indexes',
       ]);
       expect(
-        await deployDatabaseIndexes(db, 'verify', 'auth-phase-one-test'),
+        await deployDatabaseIndexes(db, 'verify', 'auth-phase-two-test'),
       ).toEqual({ created: 0, verified: first.verified });
       expect(
-        await deployDatabaseIndexes(db, 'create', 'auth-phase-one-test'),
+        await deployDatabaseIndexes(db, 'create', 'auth-phase-two-test'),
       ).toEqual({ created: 0, verified: first.verified });
       expect(
         await migrations.find().sort({ migrationId: 1 }).toArray(),
@@ -139,20 +152,22 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
       const start = Math.floor(Date.now() / 60_000) * 60_000 + 60_000;
       const bucket = {
         purpose: 'login:account:60',
-        keyHash: Buffer.alloc(32, 19),
+        keyHash: randomBytes(32),
         limit: 5,
         windowStartedAt: new Date(start),
         expiresAt: new Date(start + 60_000),
         now: new Date(start + 1000),
       };
+      rateLimitKeys.push(bucket.keyHash);
       const results = await Promise.all(
         Array.from({ length: 24 }, (_, index) =>
           stores[index % 2].admit(bucket),
         ),
       );
       expect(results.filter(Boolean)).toHaveLength(5);
-      expect(await model.countDocuments()).toBe(1);
-      expect((await model.findOne().lean())?.count).toBe(5);
+      const filter = { keyHash: bucket.keyHash, purpose: bucket.purpose };
+      expect(await model.countDocuments(filter)).toBe(1);
+      expect((await model.findOne(filter).lean())?.count).toBe(5);
       await expect(
         stores[0].admit({ ...bucket, now: bucket.expiresAt }),
       ).resolves.toBe(false);

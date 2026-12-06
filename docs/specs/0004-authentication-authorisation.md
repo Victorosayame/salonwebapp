@@ -4,6 +4,8 @@
 **Status:** In Progress
 
 Phase 1 foundation and indexes were verified on the authorized disposable target `salon_test_002` on 2026-12-06. The transaction probe, 39 named indexes, both migration checksums, replay, and live rate-limit checks passed. The overall specification remains in progress. See the [Phase 1 verification report](../verification/spec-0004-phase-1.md).
+
+Phase 2 adds sign-in for existing verified identities, pre-authentication and existing-factor challenges, session lookups and logout. Verification evidence is tracked in the [Phase 2 report](../verification/spec-0004-phase-2.md).
 **Architecture decision:** Accepted
 **Depends on:** SPEC 0002 and SPEC 0003
 
@@ -327,7 +329,7 @@ Reject unknown DTO fields, unbounded input, and malformed ObjectIds before query
 |---|---|---|---|
 | `POST /auth/csrf` | `{}`, approved origin | `200 { csrfToken, expiresAt }`, sets pre authentication challenge cookie | `403 CSRF_INVALID`, `429 AUTH_RATE_LIMITED` |
 | `GET /auth/csrf` | Valid session or challenge cookie | `200 { csrfToken, expiresAt }`, read only | `401 AUTHENTICATION_REQUIRED` |
-| `POST /auth/login` | `{ email, password }`, CSRF | `202` with next factor, challenge expiry, and the new challenge `csrfToken`, or `200` with user, membership, session `csrfToken`, and expiry | `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED`, `403 MEMBERSHIP_INACTIVE`, `403 STAFF_PROFILE_REQUIRED`, `429` |
+| `POST /auth/login` | `{ email, password }`, CSRF | `202` with next factor, challenge expiry, and the new challenge `csrfToken`, or `200` with user, membership, session `csrfToken`, and expiry | `401 INVALID_CREDENTIALS`, `403 ACCOUNT_INACTIVE`, `403 EMAIL_VERIFICATION_REQUIRED`, `403 MEMBERSHIP_INACTIVE`, `403 STAFF_PROFILE_REQUIRED`, `429` |
 | `POST /auth/2fa/verify` | `{ code }`, challenge and CSRF | `200` with user, membership, CSRF and expiry | `401 INVALID_SECOND_FACTOR`, `409 TOTP_REPLAYED`, `429` |
 | `POST /auth/logout` | Session and CSRF | `204`, clears cookies | `403 CSRF_INVALID` |
 | `GET /auth/me` | Session | `200 { user, currentMembership, activeMemberships, session }` | `401 AUTHENTICATION_REQUIRED` |
@@ -525,7 +527,7 @@ Codex owns these checks during implementation. The final report records commands
 5. Security tests prove fixation prevention, comparable enumeration behavior, production cookies, secret redaction, cross tenant denial, replay denial, and brute force limits. Covers **AC-7**, **AC-9**, **AC-12**, **AC-13**, **AC-14**.
 6. Race password change against login, challenge completion, and session rotation. Assert that old password proof cannot issue a usable credential after the change commits. Verify that other business sessions for the same user and previously issued reset tokens fail, while a fresh login with the new password succeeds after any required TOTP. Covers **AC-7**, **AC-8**, **AC-15**.
 
-Live tests use an explicitly authorized empty `salon_test_<runid>` transaction capable database. The suite refuses the development database and cleans only its claimed target.
+Phase 2 live tests use an explicitly authorized, pre-migrated `salon_test_<runid>` database with transaction support. The suites reject a development target, verify the expected indexes and migration records, and clean up only their own fixtures.
 
 ### Commands Codex will run during implementation
 
@@ -538,7 +540,7 @@ Live tests use an explicitly authorized empty `salon_test_<runid>` transaction c
 | `npm run build` | Frontend and backend builds pass |
 | `npm run test:e2e --workspace=salon-api -- --runInBand --runTestsByPath test/auth-persistence.e2e-spec.ts` | Run the SPEC 0004 live suite with `AUTH_PERSISTENCE_TEST_MONGODB_URI` set to the dedicated, authorized target. Transactions, concurrency, expiry enforcement, exact TTL index definitions, and repeatable index deployment pass. |
 
-Implementation will create the named live suite. It must fail preflight if explicitly invoked without the dedicated URI, reject nonempty or non-disposable targets, and prove an insert and abort before fixtures. Use fake mail delivery. Do not claim live acceptance if the suite was skipped. Use the shared safeguards in the [database verification runbook](../database-verification.md).
+The Phase 2 report gives the live command for both retaining suites. A required run fails without a dedicated URI and an exact expected disposable database name. The suites prove an insert and abort before fixtures. Use the shared safeguards in the [database verification runbook](../database-verification.md).
 
 Manual browser checks may supplement but never replace automated evidence.
 

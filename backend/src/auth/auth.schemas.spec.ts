@@ -62,4 +62,23 @@ describe('authentication persistence contracts (covers AC-2, AC-15, AC-16)', () 
       ]);
     }
   });
+
+  it('accepts the unset TOTP step and rejects a fractional step', async () => {
+    const Factor = mongoose.model(
+      'TotpCredentialFixture',
+      TotpCredentialSchema,
+    );
+    const factor = new Factor({
+      userId: token.userId,
+      status: 'ACTIVE',
+      keyId: 'primary',
+      ciphertext: Buffer.alloc(20),
+      iv: Buffer.alloc(12),
+      authTag: Buffer.alloc(16),
+    });
+    await expect(factor.validate()).resolves.toBeUndefined();
+    expect(factor.lastAcceptedStep).toBeNull();
+    factor.lastAcceptedStep = 1.5;
+    await expect(factor.validate()).rejects.toThrow('lastAcceptedStep');
+  });
 });

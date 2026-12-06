@@ -7,6 +7,13 @@ const valid = {
   DEFAULT_BUSINESS_SLUG: 'demo-salon',
   MONGODB_URI: 'mongodb://localhost:27017/salon_test_configuration',
   MONGODB_AUTO_INDEX: 'true',
+  AUTH_CSRF_HMAC_KEY: Buffer.alloc(32, 1).toString('base64url'),
+  AUTH_RATE_LIMIT_HMAC_KEY: Buffer.alloc(32, 4).toString('base64url'),
+  AUTH_AUDIT_HMAC_KEY: Buffer.alloc(32, 2).toString('base64url'),
+  AUTH_TOTP_CURRENT_KID: 'primary',
+  AUTH_TOTP_KEYS_JSON: JSON.stringify({
+    primary: Buffer.alloc(32, 3).toString('base64url'),
+  }),
 };
 
 describe('startup configuration', () => {
@@ -15,6 +22,8 @@ describe('startup configuration', () => {
       API_PORT: 4000,
       MONGODB_AUTO_INDEX: true,
       MONGODB_SERVER_SELECTION_TIMEOUT_MS: 10_000,
+      AUTH_SESSION_IDLE_MINUTES: 30,
+      AUTH_SESSION_ABSOLUTE_HOURS: 12,
     });
     expect(
       validateEnvironment({ ...valid, NODE_ENV: 'production' })
@@ -33,6 +42,10 @@ describe('startup configuration', () => {
     ['MONGODB_URI', 'private-connection-text'],
     ['MONGODB_AUTO_INDEX', 'yes'],
     ['MONGODB_SERVER_SELECTION_TIMEOUT_MS', '0'],
+    ['AUTH_CSRF_HMAC_KEY', 'invalid'],
+    ['AUTH_AUDIT_HMAC_KEY', 'invalid'],
+    ['AUTH_TOTP_CURRENT_KID', 'missing'],
+    ['AUTH_SESSION_IDLE_MINUTES', '0'],
   ])(
     'rejects invalid %s without printing its supplied value',
     (name, value) => {

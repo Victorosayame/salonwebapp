@@ -22,6 +22,38 @@ export class UserRepository {
       .exec();
   }
 
+  findByNormalizedEmailForAuthentication(
+    emailNormalized: string,
+    session?: ClientSession,
+  ): Promise<UserDocument | null> {
+    return this.userModel
+      .findOne({ emailNormalized })
+      .select('+passwordHash')
+      .session(session ?? null)
+      .exec();
+  }
+
+  async recordSuccessfulLogin(
+    userId: Types.ObjectId,
+    at: Date,
+    session: ClientSession,
+  ): Promise<void> {
+    const result = await this.userModel.updateOne(
+      { _id: userId, status: UserStatus.Active },
+      { $set: { lastLoginAt: at } },
+      { session },
+    );
+    if (result.matchedCount !== 1) throw new Error('User is not active.');
+  }
+
+  findForAuthenticationById(userId: Types.ObjectId, session: ClientSession) {
+    return this.userModel
+      .findById(userId)
+      .select('+passwordHash')
+      .session(session)
+      .exec();
+  }
+
   async updateStatus(
     userId: Types.ObjectId,
     status: UserStatus,

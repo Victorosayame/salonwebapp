@@ -3,6 +3,7 @@ import {
   createOpaqueToken,
   createTotpSecret,
   decryptTotpSecret,
+  deriveCsrfToken,
   encryptTotpSecret,
   equalDigest,
   generateTotp,
@@ -54,6 +55,17 @@ describe('authentication cryptography (covers AC-2, AC-4)', () => {
         'session',
       ),
     ).toBeNull();
+  });
+
+  it('binds CSRF tokens to the exact cookie credential and context', () => {
+    const first = createOpaqueToken().token;
+    const second = createOpaqueToken().token;
+    const key = Buffer.alloc(32, 7);
+    const session = deriveCsrfToken('session', first, key);
+    expect(session).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(deriveCsrfToken('session', first, key)).toBe(session);
+    expect(deriveCsrfToken('challenge', first, key)).not.toBe(session);
+    expect(deriveCsrfToken('session', second, key)).not.toBe(session);
   });
 
   it('matches the RFC 6238 SHA1 vector truncated to six digits and admits only current or previous steps', async () => {

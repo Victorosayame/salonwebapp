@@ -27,7 +27,7 @@ export class RateLimitService {
     policy: AuthRatePolicy,
     request: Pick<Request, 'ip' | 'socket'>,
     response: { setHeader(name: string, value: number): void },
-    account?: string,
+    account?: string | (() => Promise<string | undefined>),
   ): Promise<void> {
     const policies = this.config.getOrThrow<Record<AuthRatePolicy, RatePolicy>>(
       'AUTH_RATE_LIMIT_POLICIES',
@@ -57,9 +57,13 @@ export class RateLimitService {
     try {
       const address = request.ip ?? request.socket.remoteAddress ?? '';
       allowed = await admit('ip', networkSubject(address), ipLimit);
-      const normalized = account?.trim().toLowerCase();
-      if (allowed && normalized && normalized.length <= 254) {
-        allowed = await admit('account', normalized, accountLimit);
+      if (allowed) {
+        const subject =
+          typeof account === 'function' ? await account() : account;
+        const normalized = subject?.trim().toLowerCase();
+        if (normalized && normalized.length <= 254) {
+          allowed = await admit('account', normalized, accountLimit);
+        }
       }
     } catch {
       throw new ServiceUnavailableException({
