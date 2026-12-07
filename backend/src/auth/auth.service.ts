@@ -1,8 +1,9 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { HttpException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { Request } from 'express';
+import { ScureBase32Plugin } from '@otplib/plugin-base32-scure';
 import {
   type ClientSession,
   type Connection,
@@ -25,9 +26,12 @@ import { UserRepository } from '../users/user.repository';
 import type { UserDocument } from '../users/user.schema';
 import {
   createOpaqueToken,
+  createTotpSecret,
   decryptTotpSecret,
   deriveCsrfToken,
+  encryptTotpSecret,
   equalDigest,
+  hashPassword,
   matchTotpStep,
   parseOpaqueCredential,
   type TotpKeyring,
@@ -44,6 +48,7 @@ import type {
   AuthenticatedContext,
   AuthenticatedMembershipView,
 } from './auth.types';
+import type { Invitation } from './email-verification.service';
 
 const DUMMY_PASSWORD_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$cFgoWtlhBqKOjfZ32r4PWA$7jS+05VX+jpm0T0/jybxAGdvcEBrMuUQXMVI5sRifuA';
@@ -79,6 +84,7 @@ interface AuthChallengeRecord {
   businessId: Types.ObjectId | null;
   membershipId: Types.ObjectId | null;
   membershipHistoryEventId: Types.ObjectId | null;
+  onboardingInvitationId?: Types.ObjectId | null;
   type: 'PRE_AUTH' | 'SECOND_FACTOR' | 'TOTP_ENROLMENT' | 'TOTP_REPLACEMENT';
   passwordProofFingerprint: Buffer | null;
   passwordVerifiedAt: Date | null;
@@ -99,6 +105,7 @@ interface TotpCredentialRecord {
   authTag: Buffer;
   keyId: string;
   lastAcceptedStep: number | null;
+  enrolmentChallengeId: Types.ObjectId | null;
 }
 
 interface SecurityEventRecord {
@@ -260,11 +267,17 @@ export class AuthService {
       throw invalidCredentials();
     const trusted = trustedBusinessContext(business._id);
     const membership = await this.memberships.findByUser(trusted, user._id);
-    if (
-      !membership ||
-      membership.status !== MembershipStatus.Active ||
-      !canSignIn(membership)
-    )
+    if (!membership || !canSignIn(membership))
+      throw authError(
+        403,
+        'MEMBERSHIP_INACTIVE',
+        'The business membership is not active.',
+      );
+    const invitation =
+      membership.status === MembershipStatus.Invited
+        ? await this.eligibleInvitation(user, membership).exec()
+        : null;
+    if (membership.status !== MembershipStatus.Active && !invitation)
       throw authError(
         403,
         'MEMBERSHIP_INACTIVE',
@@ -272,7 +285,7 @@ export class AuthService {
       );
     if (
       membership.roles.includes(MembershipRole.Staff) &&
-      !membership.staffProfileId
+      (!membership.staffProfileId || invitation)
     )
       throw authError(
         403,
@@ -290,6 +303,7 @@ export class AuthService {
         user,
         membership,
         next === 'VERIFY_TOTP' ? 'SECOND_FACTOR' : 'TOTP_ENROLMENT',
+        invitation?._id,
       );
       await this.recordEvent(request, {
         eventType: 'PASSWORD_VERIFIED',
@@ -307,6 +321,7 @@ export class AuthService {
       preAuth,
       user,
       membership,
+      invitation?._id,
     );
     await this.recordEvent(request, {
       eventType: 'LOGIN_SUCCEEDED',
@@ -370,6 +385,7 @@ export class AuthService {
           challenge.membershipHistoryEventId,
           challenge.passwordProofFingerprint,
           session,
+          challenge.onboardingInvitationId,
         );
         const consumed = await this.challenges.updateOne(
           {
@@ -408,12 +424,10 @@ export class AuthService {
             'This security code was already used.',
           );
         if (!requiresTotp(membership)) throw authenticationRequired();
-        await this.users.recordSuccessfulLogin(user._id, new Date(), session);
-        return this.createSession(
-          user._id,
-          membership._id,
-          membership.businessId,
-          challenge.membershipHistoryEventId,
+        return this.finishLogin(
+          user,
+          membership,
+          challenge.onboardingInvitationId,
           ['PASSWORD', 'TOTP'],
           session,
         );
@@ -432,15 +446,223 @@ export class AuthService {
     return result;
   }
 
-  async totpRateLimitSubject(credential: string): Promise<string | undefined> {
+  async totpRateLimitSubject(
+    credential: string,
+    type: 'SECOND_FACTOR' | 'TOTP_ENROLMENT' = 'SECOND_FACTOR',
+  ): Promise<string | undefined> {
     try {
-      const challenge = await this.findChallenge(credential, 'SECOND_FACTOR');
+      const challenge = await this.findChallenge(credential, type);
       return challenge.userId?.toHexString();
     } catch (error) {
       if (error instanceof HttpException && error.getStatus() === 401)
         return undefined;
       throw error;
     }
+  }
+
+  async beginTotpEnrolment(token: string) {
+    const challenge = await this.findChallenge(token, 'TOTP_ENROLMENT');
+    return runTransactionWithRetry(this.connection, async (session) => {
+      const { user, business } = await this.lockEnrolment(challenge, session);
+      const pending = await this.totpCredentials
+        .findOne({ userId: user._id, status: 'PENDING' })
+        .select('+ciphertext +iv +authTag')
+        .session(session)
+        .exec();
+      let secret: string;
+      if (pending?.enrolmentChallengeId?.equals(challenge._id)) {
+        secret = new ScureBase32Plugin().encode(
+          decryptTotpSecret(
+            pending,
+            pending._id.toHexString(),
+            this.totpKeyring,
+          ),
+        );
+      } else {
+        if (
+          pending?.enrolmentChallengeId &&
+          (await this.challenges
+            .exists({
+              _id: pending.enrolmentChallengeId,
+              ...this.liveChallengeFilter(),
+            })
+            .session(session)
+            .exec())
+        )
+          throw authError(
+            409,
+            'TOTP_ENROLMENT_IN_PROGRESS',
+            'Finish the current enrolment before starting another.',
+          );
+        const id = pending?._id ?? new Types.ObjectId();
+        secret = createTotpSecret();
+        const filter = { _id: id, userId: user._id, status: 'PENDING' };
+        const values = {
+          ...encryptTotpSecret(secret, id.toHexString(), this.totpKeyring),
+          enrolmentChallengeId: challenge._id,
+          schemaVersion: 1,
+        };
+        if (pending) {
+          const replaced = await this.totpCredentials.updateOne(
+            filter,
+            { $set: values },
+            { runValidators: true, session },
+          );
+          if (replaced.matchedCount !== 1) throw authenticationRequired();
+        } else {
+          await this.totpCredentials.create([{ ...filter, ...values }], {
+            session,
+          });
+        }
+      }
+      const issuer = business.name;
+      const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(user.emailNormalized!)}`;
+      const params = new URLSearchParams({
+        secret,
+        issuer,
+        algorithm: 'SHA1',
+        digits: '6',
+        period: '30',
+      });
+      return {
+        manualKey: secret,
+        otpauthUri: `otpauth://totp/${label}?${params}`,
+        expiresAt: challenge.expiresAt.toISOString(),
+      };
+    });
+  }
+
+  async confirmTotpEnrolment(code: string, token: string, request: Request) {
+    const challenge = await this.findChallenge(token, 'TOTP_ENROLMENT');
+    const pending = await this.totpCredentials
+      .findOne({
+        userId: challenge.userId,
+        status: 'PENDING',
+        enrolmentChallengeId: challenge._id,
+      })
+      .select('+ciphertext +iv +authTag')
+      .exec();
+    if (!pending) throw authenticationRequired();
+    const secret = decryptTotpSecret(
+      pending,
+      pending._id.toHexString(),
+      this.totpKeyring,
+    );
+    if ((await matchTotpStep(secret, code, new Date())) === null) {
+      await this.challenges.updateOne(
+        { _id: challenge._id, ...this.liveChallengeFilter() },
+        { $inc: { attempts: 1 } },
+      );
+      throw authError(401, 'INVALID_SECOND_FACTOR', 'Invalid security code.');
+    }
+
+    const recoveryCodes: string[] = [];
+    const recoveryRecords: {
+      userId: Types.ObjectId;
+      totpCredentialId: Types.ObjectId;
+      setId: Types.ObjectId;
+      schemaVersion: number;
+      codeHash: string;
+      status: 'ACTIVE';
+    }[] = [];
+    const setId = new Types.ObjectId();
+    for (let index = 0; index < 10; index++) {
+      const recoveryCode = randomBytes(16).toString('base64url');
+      recoveryCodes.push(recoveryCode);
+      recoveryRecords.push({
+        userId: pending.userId,
+        totpCredentialId: pending._id,
+        setId,
+        schemaVersion: 1,
+        codeHash: await hashPassword(recoveryCode),
+        status: 'ACTIVE',
+      });
+    }
+
+    const result = await runTransactionWithRetry(
+      this.connection,
+      async (session) => {
+        const { user, membership } = await this.lockEnrolment(
+          challenge,
+          session,
+        );
+        const step = await matchTotpStep(secret, code, new Date());
+        if (step === null)
+          throw authError(
+            401,
+            'INVALID_SECOND_FACTOR',
+            'Invalid security code.',
+          );
+        await this.consumeChallenge(challenge._id, session);
+        const activated = await this.totpCredentials.updateOne(
+          {
+            _id: pending._id,
+            userId: user._id,
+            status: 'PENDING',
+            enrolmentChallengeId: challenge._id,
+          },
+          {
+            $set: {
+              status: 'ACTIVE',
+              activatedAt: new Date(),
+              lastAcceptedStep: step,
+            },
+          },
+          { session, runValidators: true },
+        );
+        if (activated.modifiedCount !== 1) throw authenticationRequired();
+        await this.connection
+          .model('TotpRecoveryCode')
+          .insertMany(recoveryRecords, { session });
+        return this.finishLogin(
+          user,
+          membership,
+          challenge.onboardingInvitationId,
+          ['PASSWORD', 'TOTP'],
+          session,
+        );
+      },
+    );
+    await this.recordEvent(request, {
+      eventType: 'TOTP_ENROLLED',
+      reasonCode: 'INITIAL_TOTP_ENROLMENT',
+      outcome: 'SUCCESS',
+      severity: 'INFO',
+      businessId: challenge.businessId,
+      membershipId: challenge.membershipId,
+      targetUserId: challenge.userId,
+    });
+    return { ...result, recoveryCodes };
+  }
+
+  private async lockEnrolment(
+    challenge: AuthChallengeRecord,
+    session: ClientSession,
+  ) {
+    if (!challenge.userId || !challenge.businessId || !challenge.membershipId)
+      throw authenticationRequired();
+    const scope = await this.lockLoginProof(
+      challenge.userId,
+      challenge.businessId,
+      challenge.membershipId,
+      challenge.membershipHistoryEventId,
+      challenge.passwordProofFingerprint,
+      session,
+      challenge.onboardingInvitationId,
+    );
+    if (
+      !requiresTotp(scope.membership) ||
+      !(await this.challenges
+        .exists({ _id: challenge._id, ...this.liveChallengeFilter() })
+        .session(session)
+        .exec()) ||
+      (await this.totpCredentials
+        .exists({ userId: scope.user._id, status: 'ACTIVE' })
+        .session(session)
+        .exec())
+    )
+      throw authenticationRequired();
+    return scope;
   }
 
   async authenticateSession(
@@ -547,6 +769,7 @@ export class AuthService {
     preAuth: AuthChallengeRecord,
     user: UserDocument,
     membership: MembershipDocument,
+    invitationId?: Types.ObjectId,
   ): Promise<FullAuthenticationResult> {
     return runTransactionWithRetry(this.connection, async (session) => {
       const live = await this.lockLoginProof(
@@ -556,15 +779,14 @@ export class AuthService {
         membership.history.at(-1)?.eventId ?? null,
         fingerprint(user.passwordHash!),
         session,
+        invitationId,
       );
       if (requiresTotp(live.membership)) throw authenticationRequired();
       await this.consumeChallenge(preAuth._id, session);
-      await this.users.recordSuccessfulLogin(user._id, new Date(), session);
-      return this.createSession(
-        user._id,
-        membership._id,
-        membership.businessId,
-        membership.history.at(-1)?.eventId ?? null,
+      return this.finishLogin(
+        live.user,
+        live.membership,
+        invitationId,
         ['PASSWORD'],
         session,
       );
@@ -576,6 +798,7 @@ export class AuthService {
     user: UserDocument,
     membership: MembershipDocument,
     type: 'SECOND_FACTOR' | 'TOTP_ENROLMENT',
+    invitationId?: Types.ObjectId,
   ): Promise<IssuedCredential> {
     const issued = createOpaqueToken();
     const expiresAt = new Date(Date.now() + 5 * 60_000);
@@ -587,6 +810,7 @@ export class AuthService {
         membership.history.at(-1)?.eventId ?? null,
         fingerprint(user.passwordHash!),
         session,
+        invitationId,
       );
       await this.consumeChallenge(preAuth._id, session);
       await this.challenges.create(
@@ -597,6 +821,7 @@ export class AuthService {
             userId: user._id,
             businessId: membership.businessId,
             membershipId: membership._id,
+            onboardingInvitationId: invitationId ?? null,
             membershipHistoryEventId:
               membership.history.at(-1)?.eventId ?? null,
             type,
@@ -663,7 +888,12 @@ export class AuthService {
       token: issued.token,
       expiresAt: absoluteExpiresAt,
       csrfToken: deriveCsrfToken('session', issued.token, this.csrfKey),
-      context: await this.buildContext(persisted, user, membership),
+      context: await this.buildContext(
+        persisted,
+        user,
+        membership,
+        databaseSession,
+      ),
     };
   }
 
@@ -671,10 +901,15 @@ export class AuthService {
     session: AuthSessionRecord,
     user: UserDocument,
     membership: MembershipDocument,
+    databaseSession?: ClientSession,
   ): Promise<AuthenticatedContext> {
-    const active = await this.memberships.findActiveByUser(user._id);
+    const active = await this.memberships.findActiveByUser(
+      user._id,
+      databaseSession,
+    );
     const businesses = await this.businesses.findActiveByIds(
       active.map((item) => item.businessId),
+      databaseSession,
     );
     const byId = new Map(
       businesses.map((business) => [business._id.toHexString(), business]),
@@ -770,6 +1005,7 @@ export class AuthService {
     historyId: Types.ObjectId | null,
     proof: Buffer | null,
     session: ClientSession,
+    invitationId?: Types.ObjectId | null,
   ) {
     if (!proof || !(await this.users.lockActiveIdentity(userId, session)))
       throw authenticationRequired();
@@ -786,12 +1022,106 @@ export class AuthService {
       !user.passwordHash ||
       !equalDigest(proof, fingerprint(user.passwordHash)) ||
       business?.status !== BusinessStatus.Active ||
-      membership?.status !== MembershipStatus.Active ||
+      !membership ||
+      !canSignIn(membership) ||
       !membership.userId.equals(userId) ||
       !sameId(membership.history.at(-1)?.eventId ?? null, historyId)
     )
       throw authenticationRequired();
-    return { user, membership };
+    if (invitationId) {
+      if (
+        membership.status !== MembershipStatus.Invited ||
+        membership.roles.includes(MembershipRole.Staff) ||
+        !(await this.eligibleInvitation(user, membership, invitationId)
+          .session(session)
+          .exec())
+      )
+        throw authenticationRequired();
+    } else if (membership.status !== MembershipStatus.Active) {
+      throw authenticationRequired();
+    }
+    return { user, membership, business };
+  }
+
+  private eligibleInvitation(
+    user: UserDocument,
+    membership: MembershipDocument,
+    invitationId?: Types.ObjectId,
+  ) {
+    return this.connection.model<Invitation>('AuthInvitation').findOne({
+      ...(invitationId ? { _id: invitationId } : {}),
+      businessId: membership.businessId,
+      membershipId: membership._id,
+      userId: user._id,
+      emailNormalizedSnapshot: user.emailNormalized,
+      status: 'ACCEPTED',
+      revokedAt: null,
+      onboardingCompletedAt: null,
+      emailVerifiedAt: { $type: 'date' },
+      expiresAt: { $gt: new Date() },
+      rolesSnapshot: { $all: membership.roles, $size: membership.roles.length },
+    });
+  }
+
+  private async finishLogin(
+    user: UserDocument,
+    membership: MembershipDocument,
+    invitationId: Types.ObjectId | null | undefined,
+    methods: string[],
+    session: ClientSession,
+  ) {
+    const scope = trustedBusinessContext(membership.businessId);
+    let current = membership;
+    if (invitationId) {
+      const filter = this.eligibleInvitation(
+        user,
+        membership,
+        invitationId,
+      ).getFilter();
+      const completed = await this.connection
+        .model<Invitation>('AuthInvitation')
+        .updateOne(
+          filter,
+          { $set: { onboardingCompletedAt: new Date() } },
+          { session },
+        )
+        .exec();
+      if (completed.modifiedCount !== 1) throw authenticationRequired();
+      await this.memberships.appendAuthorizationChange(
+        scope,
+        membership._id,
+        membership,
+        { roles: membership.roles, status: MembershipStatus.Active },
+        user._id,
+        'INVITATION_ONBOARDING_COMPLETED',
+        session,
+      );
+      const activated = await this.memberships.findById(
+        scope,
+        membership._id,
+        session,
+      );
+      if (!activated) throw authenticationRequired();
+      current = activated;
+    }
+    await this.users.recordSuccessfulLogin(user._id, new Date(), session);
+    return this.createSession(
+      user._id,
+      current._id,
+      current.businessId,
+      current.history.at(-1)?.eventId ?? null,
+      methods,
+      session,
+    );
+  }
+
+  private liveChallengeFilter() {
+    return {
+      consumedAt: null,
+      revokedAt: null,
+      expiresAt: { $gt: new Date() },
+      $expr: { $lt: ['$attempts', '$maxAttempts'] },
+    };
   }
 
   private async consumeChallenge(
@@ -801,9 +1131,7 @@ export class AuthService {
     const result = await this.challenges.updateOne(
       {
         _id: challengeId,
-        consumedAt: null,
-        revokedAt: null,
-        expiresAt: { $gt: new Date() },
+        ...this.liveChallengeFilter(),
       },
       { $set: { consumedAt: new Date() } },
       { session },

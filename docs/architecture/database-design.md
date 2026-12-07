@@ -417,6 +417,8 @@ All persisted amounts use integer kobo. Percentages use integer basis points, wh
 
 SPEC 0004 Phase 1 registers nine authentication collections in migration `0002-auth-indexes`. The core manifest and checksum remain owned by `0001-core-indexes`. The `authRateLimits` collection uses a unique index on policy purpose, HMAC subject hash and window start, plus a TTL index on `expiresAt`. The limiter enforces expiry independently of TTL deletion.
 
+Phase 3 adds the nullable `authChallenges.onboardingInvitationId` reference without a backfill. Older rows and non-invitation challenges keep their existing behavior. Invitation replacement preserves the membership ID and claims the pending slot with a fresh invitation ID. The membership uniqueness index and transaction boundaries protect activation, authorization history and first-session issuance. The retaining tests verify both existing migration records and all 39 named indexes before and after the run.
+
 Development may create indexes through explicit setup commands. Production uses `autoIndex: false`. Each schema change must include an idempotent migration or index step, an expected index list, and a rollback note.
 
 Index deployment order is:

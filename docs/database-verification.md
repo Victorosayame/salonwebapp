@@ -1,5 +1,19 @@
 # Database verification for SPEC 0002 and SPEC 0003
 
+For Phase 3 invitation replacement evidence, use the [retaining readiness probe](verification/spec-0004-phase-3-readiness.md#live-readiness-probe). It targets only authorized `salon_test_002`, verifies all 39 named indexes and both ledger records, and removes only exact fixture IDs. It does not run migration creation or collection teardown.
+
+Phase 3 uses the same 39 named indexes and both existing migration records. The `onboardingInvitationId` field is nullable and requires no migration. The [implementation report](verification/spec-0004-phase-3-implementation.md) records the separate retaining HTTP suite and authentication regressions.
+
+Run the Phase 3 application suite from `backend/` using the dedicated URI in the root environment file.
+
+```powershell
+$env:AUTH_PERSISTENCE_TEST_DATABASE = 'salon_test_002'
+$env:AUTH_PERSISTENCE_REQUIRED = '1'
+node --env-file=../.env --experimental-vm-modules ../node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand --testTimeout=60000 --runTestsByPath test/auth-onboarding-persistence.e2e-spec.ts test/auth-session-persistence.e2e-spec.ts test/auth-persistence.e2e-spec.ts
+```
+
+The Phase 3 suite checks the driver database before connecting, verifies the migration ledger and indexes, and uses fixture identities unique to the run. Its cleanup addresses those fixture businesses, identities, sessions, challenges, security events and rate-limit keys.
+
 For the separate authentication migration and guarded counter tests, see the [SPEC 0004 Phase 1 runbook](verification/spec-0004-phase-1.md). The auth suite uses only its dedicated URI opt-in and accepts only an explicitly named disposable database.
 
 For the 2026-12-06 authentication verification, the authorized target is `salon_test_002`. Load `CORE_PERSISTENCE_TEST_MONGODB_URI` from the root `.env` and compare its explicit URI path and driver-selected database to the authorized name. Compare the development database name locally without connecting. Authenticate, list collections successfully, confirm emptiness and verify a read-only transaction before any claim, write probe or migration. If a check fails, stop the live run. The earlier code `8000` collection-list denial was cleared after the credential received scoped `readWrite` access. Leave `salon_test_001` intact.

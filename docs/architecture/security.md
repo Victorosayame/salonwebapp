@@ -15,6 +15,13 @@
 
 The accepted login, verification, invitation, recovery, TOTP, session, CSRF, and security event design is in [SPEC 0004](../specs/0004-authentication-authorisation.md).
 
+Phase 3 first-owner provisioning uses a deployment-only CLI and protected interactive password input with echo disabled. Passwords cannot enter through arguments or environment variables and must stay out of output and logs. Apply the same local password input validation at owner provisioning and staff password establishment, then hash the original password with Argon2id. Password validation requires no external provider, breach lookup or dataset. See the [Phase 3 specification](../specs/0004-phase-3-owner-and-invitations.md#decision).
+
+Invitation acceptance proves the current global identity and records the accepted invitation while the membership remains invited. Initial login and TOTP enrolment recheck the exact invitation, role snapshot, email proof, password proof and current membership. The activation transaction consumes the challenge, records the authorization change and issues the first session. When enrolling TOTP, the same transaction activates the encrypted credential and stores ten Argon2id recovery-code hashes. The confirmation response returns the codes once. Live mail delivery and production staff profile linkage remain separate release dependencies.
+
+Invitation creation derives actor and business authority from a live active membership. Requested invitee roles are checked against server policy. Pending membership grants no operational access. Password-proven invitation challenges bind to their exact invitation, email identity and business. Resend or reissue creates a new invitation ID and invalidates the superseded invitation's outstanding proofs. Challenge consumption and membership activation commit together. The same session, Origin and CSRF rules apply to protected invitation writes.
+
+
 For Phase 2, the API sets host scoped, HTTP-only cookies with `SameSite=Lax` and requires same-site HTTPS frontend and API origins in production. The session cookie expires at the absolute deadline. MongoDB state also enforces the earlier idle deadline. The CSRF token returned in JSON is bound to the exact credential cookie. CSRF retrieval leaves idle expiry unchanged and auth responses carrying CSRF values use `Cache-Control: no-store`.
 
 ## Authorisation

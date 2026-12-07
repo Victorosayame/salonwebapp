@@ -6,6 +6,8 @@
 Phase 1 foundation and indexes were verified on the authorized disposable target `salon_test_002` on 2026-12-06. The transaction probe, 39 named indexes, both migration checksums, replay, and live rate-limit checks passed. The overall specification remains in progress. See the [Phase 1 verification report](../verification/spec-0004-phase-1.md).
 
 Phase 2 adds sign-in for existing verified identities, pre-authentication and existing-factor challenges, session lookups and logout. Verification evidence is tracked in the [Phase 2 report](../verification/spec-0004-phase-2.md).
+
+Phase 3 covers owner provisioning and invitation onboarding under the [approved specification](0004-phase-3-owner-and-invitations.md). The [readiness checklist](../verification/spec-0004-phase-3-readiness.md) records the verification plan, and the [implementation report](../verification/spec-0004-phase-3-implementation.md) records executed checks and release dependencies. Password establishment uses local input validation and Argon2id.
 **Architecture decision:** Accepted
 **Depends on:** SPEC 0002 and SPEC 0003
 
@@ -165,7 +167,7 @@ Controllers stay thin. Services own state changes. Guards construct immutable tr
 
 1. An authorized actor submits email, display name, and allowed roles. The API never accepts `businessId`.
 2. One transaction finds or creates the global user, creates or reuses an `INVITED` membership, and creates the invitation.
-3. Resend rotates the credential and keeps one pending invitation per membership.
+3. Resend and reissue retire the superseded invitation and create a new identity and credential while preserving one pending slot per membership.
 4. Links expire after seven days. Revocation leaves the membership invited unless a separate authorized membership action changes it.
 5. Acceptance validates the token and sets the display name. If `passwordHash` is null, the supplied password becomes the initial hash. If a hash already exists, the supplied password must verify it and is not replaced. The service marks the invitation accepted and creates an email verification token. Membership stays `INVITED`.
 6. After invitation verification and password proof, `RECEPTIONIST` without a mandatory TOTP role can activate and receive a session. A mandatory role must prove an existing TOTP credential or confirm a new one first. `STAFF` also requires the valid same business profile link supplied by SPEC 0005. If linkage is missing, return `403 STAFF_PROFILE_REQUIRED` and keep the membership invited.
@@ -174,7 +176,7 @@ Controllers stay thin. Services own state changes. Guards construct immutable tr
 
 ### First owner provisioning
 
-1. Use the existing SPEC 0003 business bootstrap transaction. The authorized deployment operator supplies the first owner's name, email, and initial password through a controlled entry point. Take the password from a protected prompt or secret input, hash it before passing it to the existing provisioning service, and keep it out of arguments and logs. The transaction creates the active owner membership. No HTTP invitation or public bootstrap endpoint creates an owner.
+1. Use the existing SPEC 0003 business bootstrap transaction. The authorized deployment operator supplies the first owner's name, email, and initial password through a controlled entry point. Read the password interactively with echo disabled. Validate it against the shared initial-password policy and pass only its Argon2id hash to the bootstrap service. Keep the password out of arguments, environment variables, logs and terminal output. The transaction creates the active owner membership. No HTTP invitation or public bootstrap endpoint creates an owner.
 2. The owner uses the email verification request route. In the server configured business, an active email and password identity with an active `OWNER` membership and no `emailVerifiedAt` qualifies for `OWNER_BOOTSTRAP` verification. Check the owner membership again on confirmation. The active membership preserves SPEC 0003 ownership invariants throughout onboarding.
 3. After verification, the first login starts TOTP enrolment when the owner has no active factor. Administrative access begins only after confirmation. An existing deployment with a missing owner email or password needs controlled operator remediation before this flow can start.
 
@@ -277,7 +279,7 @@ Keep unique `{ businessId, userId }`, business status and roles lookup, and part
 
 Persist `usedAt: null` and `revokedAt: null` on new verification and reset records. The unique partial indexes below treat rows with both values null as occupying the active slot, even after their expiry time. In the issuance transaction, replace the selector, verifier hash, and expiry on the active row or insert if the slot is empty. This invalidates the previous credential without removing and reinserting the same unique key. Consumption must match the presented selector and verifier as well as the current active dates so it cannot consume a replacement. When concurrent inserts contend on the same slot, an attempt that loses to a duplicate key rolls back and sends no email. Public resend and reset requests retain their generic `202` responses. Transaction retries follow SPEC 0002.
 
-For invitations, the pending unique index owns the slot for `(businessId, membershipId)`. Rotate the credential and deadline on the pending row while it occupies the slot, including when it has expired and the actor is authorized to reissue it. The old credential is invalid immediately. Unexpired pending invitations use the resend route. An accepted invitation remains eligible for onboarding until its deadline. An expired, incomplete acceptance can be followed by a new pending invitation for the same invited membership. Send email only after issuance commits.
+For invitations, the pending unique index owns the slot for `(businessId, membershipId)`. In one transaction retire the prior invitation where present, invalidate its unused email proofs and outstanding onboarding challenges, and issue a new invitation ID and credential. Failure rolls back the replacement. Unexpired pending invitations use the resend route. An accepted invitation remains eligible for onboarding until its deadline. An expired, incomplete acceptance can be followed by a new pending invitation for the same invited membership. Send email only after issuance commits.
 
 ### New collection contracts
 
@@ -298,6 +300,8 @@ Invitation role snapshots cannot contain `OWNER` or `CUSTOMER`. TOTP encryption 
 `authChallenges` includes `TOTP_REPLACEMENT` in its type enum. This type requires `replacesTotpCredentialId`, an ObjectId of the active credential at recovery code consumption. A pending replacement credential stores `enrolmentChallengeId`, the ObjectId of its owning challenge.
 
 `authSessions` and password proven `authChallenges` store nullable ObjectId `membershipHistoryEventId`, copied from the membership history as described in the session lifecycle. The existing membership schema and indexes provide the history source.
+
+Invitation onboarding challenges also require the exact `onboardingInvitationId` as a nullable ObjectId field on `authChallenges`. Non-invitation challenges keep it null or absent. Recheck the exact invitation's email, expiry, revocation and business association and consume the challenge in the same transaction as activation. This field has no new index or backfill.
 
 Global password revocation uses `auth_session_user_revocation` on `{ userId: 1, revokedAt: 1 }`. Include `passwordProofFingerprint` as a selected out 32 byte binary field on password proven `authChallenges`; leave it null before password proof. Use it only for equality checks inside the credential service and exclude it from events and response projections.
 
@@ -360,7 +364,7 @@ Full authentication returns `200 { user, currentMembership, session, csrfToken }
 | `POST /auth/reset-password` | `{ token, newPassword }` | `204` | `400 INVALID_OR_EXPIRED_TOKEN`, `422 PASSWORD_POLICY_FAILED`, `429` |
 | `POST /auth/change-password` | `{ currentPassword, newPassword, code? }`, full session and CSRF. Require `code` as described above. | `204`, clears session and challenge cookies | `401 AUTHENTICATION_REQUIRED` for an invalid session; `401 REAUTHENTICATION_FAILED` for invalid proof; `403 CSRF_INVALID`; `422 PASSWORD_POLICY_FAILED` for policy or reuse; `429 AUTH_RATE_LIMITED` |
 
-Password policy: 12 through 128 Unicode characters, no control characters, spaces and symbols allowed, no composition rules, breached and common password blocklist, paste and password managers allowed. Argon2id parameters must meet the current OWASP baseline and be benchmarked on the deployment target.
+Password policy for password establishment and changes in this build: 12 through 128 Unicode code points, no control characters or ill-formed Unicode, spaces and symbols allowed, and no composition rules. Preserve the password as submitted for hashing. Allow paste and password managers. Validation is local and requires no breach lookup or dataset. Argon2id parameters must meet the current OWASP baseline and be benchmarked on the deployment target.
 
 ### TOTP and recovery
 
@@ -376,10 +380,10 @@ Password policy: 12 through 128 Unicode characters, no control characters, space
 
 | Method and route | Request | Success | Key errors |
 |---|---|---|---|
-| `POST /admin/invitations` | `{ email, displayName, roles }` | `201` safe invitation DTO | `403`, `409 MEMBERSHIP_ALREADY_EXISTS`, `422 INVITATION_ROLE_NOT_ALLOWED`, `429` |
-| `GET /admin/invitations` | Cursor and bounded limit | `200 { items, nextCursor }` | `403`, `400 INVALID_CURSOR` |
-| `POST /admin/invitations/:id/resend` | CSRF | `200` invitation projection with updated expiry | `403`, `404`, `409 INVITATION_NOT_PENDING`, `429` |
-| `DELETE /admin/invitations/:id` | CSRF | `204` | `403`, `404`, `409 INVITATION_NOT_PENDING` |
+| `POST /business/memberships/invitations` | `{ email, displayName, roles }` | `201` safe invitation DTO | `403`, `409 MEMBERSHIP_ALREADY_EXISTS`, `422 INVITATION_ROLE_NOT_ALLOWED`, `429` |
+| `GET /business/memberships/invitations` | Cursor and bounded limit | `200 { items, nextCursor }` | `403`, `400 INVALID_CURSOR` |
+| `POST /business/memberships/invitations/:id/resend` | CSRF | `200` replacement invitation projection with a new ID and expiry | `403`, `404`, `409 INVITATION_NOT_PENDING`, `429` |
+| `DELETE /business/memberships/invitations/:id` | CSRF | `204` | `403`, `404`, `409 INVITATION_NOT_PENDING` |
 | `POST /auth/invitations/accept` | `{ token, displayName, password }`, pre auth CSRF | `202 { next: "VERIFY_EMAIL" }` | `400 INVALID_OR_EXPIRED_TOKEN`, `409 INVITATION_NOT_PENDING`, `422` |
 | `DELETE /admin/sessions/:sessionId` | Recent reauth and CSRF | `204` | `403`, `404 SESSION_NOT_FOUND` |
 | `DELETE /admin/memberships/:membershipId/sessions` | Recent reauth and CSRF | `204` | `403`, `404 MEMBERSHIP_NOT_FOUND` |

@@ -5,7 +5,9 @@ import type { IncomingMessage } from 'node:http';
 import { authRequestId } from '../auth/auth.errors';
 
 function isAuthPath(request: IncomingMessage): boolean {
-  return /^\/api\/v1\/auth(?:\/|\?|$)/i.test(request.url ?? '');
+  return /^\/api\/v1\/(?:auth|business\/memberships\/invitations)(?:\/|\?|$)/i.test(
+    request.url ?? '',
+  );
 }
 
 export function configureHttpApplication(

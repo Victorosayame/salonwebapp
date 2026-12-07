@@ -9,6 +9,10 @@ const defaults = {
   recoveryCodeVerification: [5, 60],
   invitationCreation: [10, 3600],
   csrfBootstrap: [60, 900],
+  emailVerificationConfirm: [5, 900, 30],
+  invitationAcceptance: [5, 900, 30],
+  invitationResend: [20, 3600, 60],
+  totpEnrolment: [5, 900, 30],
 } as const;
 
 export type AuthRatePolicy = keyof typeof defaults;
@@ -25,7 +29,7 @@ export function parseAuthRatePolicies(
   if (Object.keys(overrides).some((name) => !Object.hasOwn(defaults, name)))
     invalidPolicies();
   return Object.fromEntries(
-    Object.entries(defaults).map(([name, [limit, windowSeconds]]) => {
+    Object.entries(defaults).map(([name, [limit, windowSeconds, ipLimit]]) => {
       const override = Object.hasOwn(overrides, name) ? overrides[name] : {};
       if (!isRecord(override)) invalidPolicies();
       if (
@@ -36,7 +40,7 @@ export function parseAuthRatePolicies(
       )
         invalidPolicies();
       const resolved = {
-        ipLimit: limit,
+        ipLimit: ipLimit ?? limit,
         accountLimit: limit,
         windowSeconds,
         ...override,

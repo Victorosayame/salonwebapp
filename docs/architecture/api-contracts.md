@@ -71,9 +71,9 @@ Guest contact requires name and phone. Email is optional. A guest appointment do
 
 ## Authentication endpoints
 
-Phase 2 wires `POST /auth/csrf`, `GET /auth/csrf`, `POST /auth/login`, `POST /auth/2fa/verify`, `GET /auth/me`, and `POST /auth/logout`. The remaining routes describe later phases. When a policy blocks a request, the API returns `429 AUTH_RATE_LIMITED` and an integer `Retry-After` in seconds without exposing the matched bucket.
+Phase 2 wires `POST /auth/csrf`, `GET /auth/csrf`, `POST /auth/login`, `POST /auth/2fa/verify`, `GET /auth/me`, and `POST /auth/logout`. Phase 3 adds email verification, invitation onboarding and initial TOTP enrolment. When a policy blocks a request, the API returns `429 AUTH_RATE_LIMITED` and an integer `Retry-After` in seconds without exposing the matched bucket.
 
-Browser callers use credentialed requests from the configured frontend origin. Auth writes use JSON and send the CSRF value in `X-CSRF-Token` after bootstrap. Keep the value in memory. Fetch it again with `GET /auth/csrf` after a reload or cookie transition. Existing verified administrative users can complete an enrolled TOTP factor. The `ENROL_TOTP` response grants a restricted challenge for the later enrolment workflow.
+Browser callers use credentialed requests from the configured frontend origin. Cookie-bound writes use JSON and send the CSRF value in `X-CSRF-Token` after bootstrap. Keep the value in memory. Fetch it again with `GET /auth/csrf` after a reload or cookie transition. Existing verified administrative users can complete an enrolled TOTP factor. The `ENROL_TOTP` response grants a restricted challenge for initial enrolment.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -95,7 +95,29 @@ Browser callers use credentialed requests from the configured frontend origin. A
 | `POST` | `/auth/change-password` | Change the signed-in user's password with fresh proof and revoke prior sessions |
 | `POST` | `/auth/invitations/accept` | Accept an administrative invitation and continue verification |
 
-Administrative invitation creation, resend, revocation, and session revocation use `/admin/invitations` and `/admin/sessions` routes. The full accepted request, response, status, error, role, and session contract is in [SPEC 0004](../specs/0004-authentication-authorisation.md).
+Administrative invitation creation, resend, revocation, and session revocation use `/business/memberships/invitations` and `/admin/sessions` routes. The full accepted request, response, status, error, role, and session contract is in [SPEC 0004](../specs/0004-authentication-authorisation.md).
+
+### Phase 3 onboarding contract
+
+This section records the approved Phase 3 contract. The described owner and invitation endpoints are pending implementation. Owner bootstrap uses a controlled deployment entry point. There is no public owner-registration endpoint.
+
+| Method and route | Input and authority | Success |
+|---|---|---|
+| `POST /auth/email-verification/resend` | `{ email }`, server configured business and the applicable owner or invitation purpose | Generic `202 { message: "If verification is available, you will receive an email." }` |
+| `POST /auth/email-verification/confirm` | `{ token }`, exact live proof and current scoped records | `204` |
+| `POST /business/memberships/invitations` | `{ email, displayName, roles }`, live authorized session and CSRF | `201` safe invitation projection |
+| `GET /business/memberships/invitations` | Live authorized session, optional `cursor` and `limit`, scoped and filtered by role policy | `200 { items, nextCursor }` |
+| `POST /business/memberships/invitations/:id/resend` | Scoped invitation ID, live authorized session and CSRF | `200` safe replacement invitation projection with a new ID and expiry |
+| `DELETE /business/memberships/invitations/:id` | Scoped invitation ID, live authorized session and CSRF | `204` |
+| `POST /auth/invitations/accept` | `{ token, displayName, password }`, pre-authentication CSRF and server configured business | `202 { next: "VERIFY_EMAIL" }`, membership remains `INVITED` |
+| `POST /auth/2fa/enrolment` | Restricted initial enrolment challenge and CSRF | `200 { otpauthUri, manualKey, expiresAt }` |
+| `POST /auth/2fa/enrolment/confirm` | `{ code }`, live enrolment challenge and CSRF | `200` full authentication projection plus `recoveryCodes` and `remainingCodeCount`, returned once |
+
+Phase 3 extends the existing login and TOTP verification routes for invited users who are eligible to complete onboarding. Unusable public proofs use the parent specification's safe errors. Foreign administration IDs return `404` and forbidden in-scope role operations return `403`. No invitation write accepts `businessId`, inviter identifiers or actor roles. The creation payload’s `roles` are requested invitee roles only.
+
+Invitation creation has one canonical route. A successful resend or reissue returns a new invitation ID with the existing membership ID and invalidates superseded proof at commit. Acceptance keeps the membership invited. Session issuance follows completion of the applicable onboarding proofs.
+
+For invitees establishing their first password, invalid local password input returns `422 PASSWORD_POLICY_FAILED`. Existing identities prove their current password without replacing it. The standard `503 AUTH_DEPENDENCY_UNAVAILABLE` contract still applies to actual authentication dependency outages. Password input validation has no external dependency.
 
 ## Administrative endpoints
 
@@ -109,7 +131,7 @@ Administrative invitation creation, resend, revocation, and session revocation u
 | `GET` | `/admin/business` | Manager | Business detail |
 | `PATCH` | `/admin/business/settings` | Owner or permitted manager | Update allowed settings |
 | `GET` | `/admin/memberships` | Manager | List business memberships |
-| `POST` | `/admin/memberships` | Owner or permitted manager | Invite or attach a user |
+| `POST` | `/admin/memberships` | Deferred | Legacy attach/invite entry in SPEC 0003. Phase 3 uses `POST /business/memberships/invitations` as the sole invitation entry point. |
 | `PATCH` | `/admin/memberships/:id` | Owner or permitted manager | Change roles or membership status |
 | `GET` | `/admin/services` | Manager | List active and inactive services |
 | `POST` | `/admin/services` | Manager | Create a service |

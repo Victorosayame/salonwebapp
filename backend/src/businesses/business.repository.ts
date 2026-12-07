@@ -29,9 +29,13 @@ export class BusinessRepository {
       .exec();
   }
 
-  findActiveByIds(ids: Types.ObjectId[]): Promise<BusinessDocument[]> {
+  findActiveByIds(
+    ids: Types.ObjectId[],
+    session?: ClientSession,
+  ): Promise<BusinessDocument[]> {
     return this.businessModel
       .find({ _id: { $in: ids }, status: BusinessStatus.Active })
+      .session(session ?? null)
       .exec();
   }
 

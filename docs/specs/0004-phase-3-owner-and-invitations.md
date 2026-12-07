@@ -1,0 +1,95 @@
+# SPEC 0004 Phase 3 — Owner provisioning and staff invitations
+
+**Status:** Implemented and verified on the authorized retaining Atlas target. See the [implementation report](../verification/spec-0004-phase-3-implementation.md) for executed checks and release dependencies.  
+**Date:** 2026-12-06. Approval refinements recorded 2026-12-07.  
+**Parent:** [SPEC 0004](0004-authentication-authorisation.md)
+
+## Summary
+
+Provision a first owner through a controlled operator entry point. Let authorized staff administrators invite existing or new global identities, then require invitation-specific email proof, password proof, and any required TOTP before activating access. Reuse the Phase 1 data model and Phase 2 authentication boundary.
+
+The [database foundation](0002-database-foundation.md) owns transactions and migration discipline. [SPEC 0003](0003-core-business-users-memberships.md) owns the global identity, scoped membership, bootstrap transaction and last-owner invariant. The [readiness plan](../verification/spec-0004-readiness.md) includes initial TOTP enrolment and recovery-code issuance in Phase 3 so a new owner can finish onboarding. Password recovery, factor replacement, general membership administration, customer registration, frontend pages and live email delivery are outside this build.
+
+## Requirements and acceptance
+
+| ID | Observable outcome |
+|---|---|
+| P3-1 | A trusted operator creates the business, password-backed global user and active owner membership atomically. Repeat or concurrent bootstrap leaves exactly one owner bootstrap for that slug. There is no public bootstrap route. |
+| P3-2 | An eligible owner can verify the current email once. Resend invalidates previous proof and gives the same public result for eligible and ineligible addresses. Missing, expired, mismatched and already used proofs grant nothing. |
+| P3-3 | An authorized owner or permitted manager can create, list, resend and revoke scoped invitations under the existing role matrix. Cross-business identifiers reveal no foreign resource. Invitations can never grant `OWNER` or `CUSTOMER`. |
+| P3-4 | New and existing identities can accept a valid invitation. Acceptance commits once under concurrent requests, preserves an existing password hash, and leaves one `INVITED` membership. A scoped email proof must succeed even when the global address is already verified. |
+| P3-5 | Access begins only after email and password proof and applicable TOTP. Activation, history and first session commit together. A missing, inactive or foreign staff profile prevents `STAFF` activation. First factor enrolment issues ten recovery codes once. |
+| P3-6 | Expiry, revocation, stale proof, rate limits, transaction rollback and mail failure preserve authorization and data invariants. Verification retains the 39 named indexes, both migration records and unrelated data. |
+| P3-7 | The only creation route is `POST /api/v1/business/memberships/invitations`. Inviter identity, business and authority come from live server records. Requested invitee roles pass the scoped policy and supply no actor authority. |
+| P3-8 | Every successful resend or reissue has a new invitation ID and credential. The superseded invitation, its unused verification proofs and outstanding onboarding challenges fail immediately after commit. Aborted replacements leave prior state intact. |
+| P3-9 | An invitation challenge identifies the exact invitation and is consumed once in the activation transaction. Expired, revoked, superseded, wrong-email and cross-business proofs cannot activate a membership. Non-invitation challenges remain supported. |
+| P3-10 | The operator CLI uses protected interactive password input with echo disabled. Arguments, environment variables, output and logs carry no password. A preflight rejects unauthorized or repeated provisioning, and transactional uniqueness prevents concurrent bootstrap. |
+| P3-11 | Owner bootstrap and staff password establishment apply the same local input policy before Argon2id hashing. Invalid inputs produce no credential write. Valid input works without network access or an external password dataset. Existing passwords are verified and preserved. |
+
+## Decision
+
+Use custom NestJS, MongoDB Atlas with Mongoose, Argon2id, Phase 2 opaque sessions and CSRF, and the MongoDB rate limiter. The 2026-12-07 approval ratifies the business-scoped route, exact invitation binding and operator CLI. The final product decision removes compromised-password checking from this build. No breach lookup, provider, offline dataset, downloads or maintenance enter Phase 3.
+
+Both initial password entry points use the same local rules. Accept 12–128 Unicode code points, reject control characters and ill-formed Unicode, allow spaces and symbols, and impose no composition rules. Preserve the submitted password exactly for hashing. Apply these rules before Argon2id and before any initial password write. Existing password proof continues under the established sign-in contract.
+
+1. **Owner bootstrap.** The deployment operator supplies validated business settings, the server configured slug, owner name and normalized email. Require operator access, the exact authorized database and an unprovisioned configured slug. Read the initial password through a protected interactive terminal prompt with echo disabled. Fail closed if protected input is unavailable. Accept no password argument, environment variable, pipe or file, and exclude it from terminal output and logs. Apply the shared initial-password policy, then pass only its Argon2id hash into `BusinessProvisioningService.bootstrap`. The existing transaction creates the global user, business and active `OWNER` membership with bootstrap history. The unique slug and global email indexes resolve races. A repeat, identity collision or failed transaction leaves existing records unchanged. Existing deployments missing owner credentials require separate operator remediation. Authentication still requires verified email and TOTP.
+2. **Verification.** The generic resend route resolves the configured active business and the normalized address. For owner bootstrap, require the active owner relationship, password credential and unverified address. For invitees, require a live accepted invitation and its `INVITED` membership. Use the purpose-specific existing active slot. Rotate selector, verifier digest and expiry in place when an unused, unrevoked row occupies it, even if TTL has yet to remove it. Owner proof lasts 24 hours. Invitation proof ends at the earlier of 24 hours and the invitation deadline. Confirmation conditionally consumes the exact credential and rechecks scope, eligibility and email snapshot in the same transaction as the verification updates.
+3. **Invitation administration.** Use `/api/v1/business/memberships/invitations` for creation, inventory, resend and revocation. Derive actor, business and permissions from a live session and trusted membership. Owners can invite `MANAGER`, `RECEPTIONIST` and `STAFF`. Managers can invite only `RECEPTIONIST` and `STAFF`. Check every requested or stored target role. Reject caller-supplied inviter, business or actor-role fields. In the creation transaction, recheck actor authority, find or create the global user, create or reuse its `INVITED` membership and claim the pending invitation slot. Active, suspended and revoked memberships cannot be attached or reactivated this way. An unexpired pending invitation uses resend. A live accepted invitation blocks another invitation until onboarding completes or expires. Revoke only pending invitations through the administrative revoke route and leave their memberships invited.
+4. **Acceptance.** Use the server configured business, the exact valid invitation credential and pre-authentication CSRF. Recheck the invitation’s selector, verifier, expiry, pending state, user email and membership scope inside the transaction. For an identity without a password, enforce the initial password policy and conditionally save its hash. With an existing password, require proof and preserve the hash. Lock and recheck the user and hash that were evaluated before the write. Commit display name, accepted state and invitation-bound email verification issuance together. Send mail only for a committed issuance. Concurrent attempts must leave one accepted transition and one initial verification issuance. Keep membership `INVITED` and issue no session.
+5. **Activation and factor enrolment.** Login can recognize a live accepted and verified invitation for the exact user, membership and server business. Keep this proof restricted until completion. For an eligible receptionist without a mandatory role, atomically activate and issue a fresh session after password proof. For a mandatory role, require an existing factor or first enrolment. Bind factor work to the exact onboarding attempt and Phase 2 password proof and membership history. Start enrolment only from a valid scoped challenge. Encrypt the pending TOTP secret using the existing keyring. At confirmation, recheck challenge, current membership and invitation state, role snapshot, password proof, and the staff profile requirement. Atomically consume the challenge and TOTP step, activate the factor, insert ten individually salted recovery hashes, activate the invited membership with `INVITATION_ONBOARDING_COMPLETED`, mark onboarding complete and create the session. For the first owner, the existing active membership remains active. Return plaintext recovery codes once via the approved response and clear the challenge cookie. For an existing factor, reuse the Phase 2 verification path and its atomic step update, without generating another recovery set.
+
+## Rationale and consequences
+
+Reusing the existing bootstrap and proof slots keeps ownership and identity under their established invariants. A public bootstrap or generic membership attach would add an authority path that could bypass those checks. The approved invitation binding makes proof specific to one invitation even when reissue keeps the same membership history. The transaction boundary keeps each write atomic, while mail delivery can fail after commit. Use resend to replace an undelivered pending invitation. Staff profile linkage and production mail delivery remain release dependencies.
+
+## Persistence and migration plan
+
+Reuse `businesses`, `users`, `memberships`, `authInvitations`, `emailVerificationTokens`, `authChallenges`, `totpCredentials`, `totpRecoveryCodes`, `authSessions`, `authRateLimits` and `authSecurityEvents`. The existing unique email, business slug, business and user membership, scoped invitation selector and pending slot, verification selector and purpose slots, and factor partial indexes cover the correctness constraints. Expiry checks use server UTC at the write boundary. TTL runs independently as cleanup.
+
+No new collection, index or backfill is planned. `authChallenges.onboardingInvitationId` is a nullable ObjectId required for newly issued invitation onboarding challenges. Treat missing or null as non-invitation proof, which cannot activate an `INVITED` membership. Resolve the bound invitation by `_id` and verify its trusted business, membership and user. Missing, expired, revoked, mismatched or completed invitations cannot authorize a challenge, including when TTL has already removed the record. Inspect query plans for bounded inventory and scoped lookups. If an additional index is needed, stop for separate approval of a named additive migration. Keep both existing manifests and checksums intact. Roll back by disabling the new routes or restoring the prior compatible build while retaining all records and indexes.
+
+## Transaction boundaries and failures
+
+| Operation | Commit boundary and failure behavior |
+|---|---|
+| Bootstrap | User, business, owner membership and history commit together. Validation failure writes nothing. Duplicate slug/email or any staged failure rolls back the attempt. |
+| Resend or reissue | Serialize against acceptance and activation using the existing shared write pattern. Recheck permission and prior state, retire the old invitation if present, revoke its unused verification tokens and live bound challenges, then insert a new `PENDING` row with a fresh ObjectId, selector, verifier and seven-day deadline. Return the new ID. If the old row has been removed by TTL, its challenges are already unusable and any remaining bound records are revoked when identified. Abort leaves the old state intact and sends no mail. Verify the unique pending-slot handoff on the authorized Atlas target before enabling it. |
+| Accept and verify email | Acceptance conditionally transitions one scoped pending invitation and establishes an initial password only when missing, with verification issuance in the same transaction. Confirmation separately consumes the exact live token and writes the scoped email proof atomically. Neither operation activates membership or issues a session. |
+| Complete onboarding | Recheck live invitation identity, expiry, revocation, verified email snapshot, scope, role and credential proof inside the transaction. Conditionally consume the exact challenge, activate membership, append history, complete the invitation and issue the session together. Password-only activation consumes the pre-authentication challenge in the same transaction. A replay, lost race or abort has no additional session, factor or activation effects. Publish cookies, recovery codes and mail only after a confirmed commit. |
+
+## Security and delivery
+
+- Use the existing canonical random selector and verifier encoding, SHA-256 digest storage and constant-time digest comparisons. Recheck credential identity, live status and expiry on the conditional write so an old token cannot consume a replacement. Verify all referenced relationships through trusted scope.
+- Use approved Origin, JSON and CSRF for cookie-bound writes, including acceptance and enrolment. Email verification requests use the explicit token or email input with no cookie authority. Keep token responses and first recovery-code responses out of caches, logs and tracing payloads. Email links use the configured allowlisted frontend base. Future landing pages must submit proof with POST and keep token-bearing URLs out of analytics and referrers.
+- Use the approved policy budgets and `Retry-After` contract. Charge IP first. Apply scoped subject budgets by normalized email for verification resend, canonical selector for verification confirmation, invitation identity for acceptance, and authenticated actor and business for invitation resend. Do not reveal bucket identity or whether an account eligible for email exists. Reserve bounded hashing work for admitted requests.
+- Use existing transaction retries with fresh reads. Keep mail outside transaction callbacks, including retries and lost races. The injectable mail port has a capturing fake for tests. Deliver after confirmed commit without making generic resend responses depend on mail latency or outcome. Record sanitized events for issuance, verifications, acceptance, revocation, authorization denial and failures. If delivery fails after commit, use controlled resend to rotate proof. Production provider, sender, retry policy and link destination need separate launch approval.
+- Store only controlled event codes, trusted IDs and permitted keyed metadata. Always fail closed on missing dependencies or invalid proof. Preserve SPEC 0003 last-owner rules and deny activation when the authoritative SPEC 0005 profile boundary is unavailable.
+
+## Build plan
+
+1. Add the shared local initial-password policy and its unit tests. Inspect the authorized Atlas baseline and add the retaining test fixture helpers. Start with unchanged Phase 1 and Phase 2 regressions (P3-6, P3-11).
+2. Build operator bootstrap around the existing transaction and the approved initial password policy. Verify repeat and concurrent bootstrap, existing-user collision, rollback and secret-safe operator output (P3-1, P3-10, P3-11).
+3. Add the email port and fake, verification token service, limiter policies and owner verification endpoints. Verify resend and confirmation races independently of invitations (P3-2, P3-6).
+4. Prove the pending-slot handoff on Atlas using retained fixtures. Build invitation policies, scoped inventory and writes, then wire acceptance to the verification service and exercise new and existing identities, duplicate acceptance and rollback (P3-3, P3-4, P3-7, P3-8, P3-11).
+5. Extend login, existing-factor verification and initial enrolment for onboarding completion. Exercise the first-owner, manager and receptionist journeys, then test denial for missing or mismatched `STAFF` linkage (P3-5, P3-9).
+6. Run the complete [verification checklist](../verification/spec-0004-phase-3-readiness.md), retain all approved database state and record exact results and launch limitations (P3-1 through P3-11).
+
+## Dependency analysis
+
+Use the installed NestJS and Mongoose stack, `argon2`, `otplib`, DTO validation packages, Node crypto, Phase 2 cookie and CSRF services, and the existing Jest/Supertest setup. Password validation needs no package, network access or dataset. The live verification dependency is an explicitly authorized, pre-migrated replica-set test database. SPEC 0005 owns production staff profile linkage. A substituted boundary can prove the allowed branch in tests but does not demonstrate real `STAFF` activation. The email port and fake let backend implementation proceed independently of the production mail provider.
+
+## Implementation prerequisites
+
+The shared local validation is the first implementation step. Initial owner and staff password writes require valid input and an Argon2id hash. See the [implementation report](../verification/spec-0004-phase-3-implementation.md) for readiness and evidence.
+
+The [retaining Atlas probe](../verification/spec-0004-phase-3-readiness.md#live-readiness-probe) verified invitation pending-slot handoff, challenge and token invalidation, and rollback with the existing indexes. The [implementation verification report](../verification/spec-0004-phase-3-implementation.md) records the separate HTTP workflow tests and live TOTP transition checks.
+
+## Operator invocation
+
+Build the API with `npm.cmd run build --workspace=salon-api`. In the deployment operator's interactive terminal, configure `OWNER_PROVISIONING_MONGODB_URI`, `OWNER_PROVISIONING_DATABASE` and `DEFAULT_BUSINESS_SLUG`. The database name in the dedicated URI must match the configured target. Pass a JSON settings file with `business` settings and an `owner` object containing `email` and `displayName`.
+
+```powershell
+node backend/dist/auth/provision-owner-command.js .\owner-settings.json
+```
+
+The command verifies the existing index manifests before provisioning. It prompts for the initial password with terminal echo disabled and prints the new business and owner IDs after commit. The owner requests email verification, confirms the proof, then signs in and enrols TOTP.

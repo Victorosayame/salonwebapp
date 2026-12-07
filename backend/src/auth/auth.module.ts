@@ -9,6 +9,13 @@ import { AuthService } from './auth.service';
 import { AuthBootstrapGuard, CsrfGuard, SessionAuthGuard } from './auth.guards';
 import { CsrfService } from './csrf.service';
 import { authModels } from './auth.schemas';
+import {
+  OnboardingController,
+  InvitationController,
+} from './onboarding.controller';
+import { EmailVerificationService } from './email-verification.service';
+import { InvitationService } from './invitation.service';
+import { OnboardingMail } from './onboarding-mail';
 
 @Module({
   imports: [
@@ -16,7 +23,7 @@ import { authModels } from './auth.schemas';
     RateLimitModule,
     CorePersistenceModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, OnboardingController, InvitationController],
   providers: [
     AuthService,
     AuthCookieService,
@@ -24,6 +31,9 @@ import { authModels } from './auth.schemas';
     AuthBootstrapGuard,
     CsrfGuard,
     SessionAuthGuard,
+    EmailVerificationService,
+    InvitationService,
+    OnboardingMail,
   ],
   exports: [AuthService, CsrfGuard, SessionAuthGuard],
 })

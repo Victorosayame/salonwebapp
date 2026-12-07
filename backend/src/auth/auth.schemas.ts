@@ -1,4 +1,4 @@
-import { Schema } from 'mongoose';
+import { mongo, Schema } from 'mongoose';
 
 const id = (ref?: string) => ({
   type: Schema.Types.ObjectId,
@@ -31,7 +31,11 @@ const binary = (bytes: number, required = true) => ({
   type: Buffer,
   required,
   select: false,
-  validate: (value: Buffer | null) => value == null || value.length === bytes,
+  validate: (value: Buffer | InstanceType<typeof mongo.BSON.Binary> | null) =>
+    value == null ||
+    (Buffer.isBuffer(value)
+      ? value.length === bytes
+      : value instanceof mongo.BSON.Binary && value.length() === bytes),
 });
 const choice = (values: string[]) => ({
   type: String,
@@ -40,7 +44,7 @@ const choice = (values: string[]) => ({
 });
 const opts = (collection: string) => ({
   collection,
-  timestamps: true,
+  timestamps: true as const,
   strict: 'throw' as const,
   autoCreate: false,
   autoIndex: false,
@@ -309,6 +313,7 @@ export const AuthChallengeSchema = new Schema(
     membershipId: nullableId('Membership'),
     membershipHistoryEventId: nullableId(),
     replacesTotpCredentialId: nullableId('TotpCredential'),
+    onboardingInvitationId: nullableId('AuthInvitation'),
     type: choice([
       'PRE_AUTH',
       'SECOND_FACTOR',

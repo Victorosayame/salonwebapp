@@ -185,7 +185,7 @@ An actor with several active roles receives the union. Resource ownership restri
 | `GET` | `/api/v1/admin/business` | Return private business settings |
 | `PATCH` | `/api/v1/admin/business/settings` | Update permitted settings |
 | `GET` | `/api/v1/admin/memberships` | Paginated business membership list |
-| `POST` | `/api/v1/admin/memberships` | Attach or invite a global user |
+| `POST` | `/api/v1/admin/memberships` | Deferred direct attachment. Invitations use the canonical business route defined in SPEC 0004. |
 | `PATCH` | `/api/v1/admin/memberships/:id` | Change roles or status |
 | `GET` | `/api/v1/auth/me` | Return the user and active memberships through SPEC 0004 |
 

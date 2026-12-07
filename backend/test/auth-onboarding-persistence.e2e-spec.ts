@@ -1,0 +1,607 @@
+import { jest } from '@jest/globals';
+import { setTimeout as pause } from 'node:timers/promises';
+import { ConfigModule } from '@nestjs/config';
+import { getConnectionToken, MongooseModule } from '@nestjs/mongoose';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import type {
+  NextFunction,
+  Request,
+  Response as ExpressResponse,
+} from 'express';
+import mongoose, { type Connection, Types } from 'mongoose';
+import request, { type Response } from 'supertest';
+
+import { ConfigService } from '@nestjs/config';
+import { AuthModule } from '../src/auth/auth.module';
+import { authRequestId } from '../src/auth/auth.errors';
+import {
+  generateTotp,
+  parseOpaqueCredential,
+  verifyPassword,
+} from '../src/auth/auth.crypto';
+import { EmailVerificationService } from '../src/auth/email-verification.service';
+import {
+  OnboardingMail,
+  type OnboardingMessage,
+} from '../src/auth/onboarding-mail';
+import { provisionFirstOwner } from '../src/auth/provision-owner-command';
+import {
+  migrationCollection,
+  probeTransactions,
+} from '../src/database/migration-record';
+import { deployDatabaseIndexes } from '../src/database/migrations';
+import { configureHttpApplication } from '../src/http/application-setup';
+import { parseAuthRatePolicies } from '../src/rate-limit/rate-limit.config';
+import {
+  RATE_LIMIT_STORE,
+  type RateLimitStore,
+} from '../src/rate-limit/rate-limit.store';
+import { isolatedTestDatabaseName } from './test-database-name';
+
+const uri = process.env.AUTH_PERSISTENCE_TEST_MONGODB_URI;
+if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
+  throw new Error('An authorized test URI is required.');
+
+(uri ? describe : describe.skip)(
+  'Phase 3 onboarding over HTTP on retaining Atlas',
+  () => {
+    const tag = new Types.ObjectId().toHexString();
+    const slug = `onboarding-${tag}`;
+    const origin = 'https://salon.example';
+    const password = '  Phase 3 fictional 🔑 password  ';
+    const ownerEmail = `owner-${tag}@example.test`;
+    const inviteEmail = `staff-${tag}@example.test`;
+    const messages: OnboardingMessage[] = [];
+    const unavailableMailboxes = new Set<string>();
+    const selectors: string[] = [];
+    const requestIds: string[] = [];
+    let rateAdmissions: jest.SpiedFunction<RateLimitStore['admit']>;
+    const inviteBase = '/business/memberships/invitations';
+    let app: NestExpressApplication;
+    let connection: Connection;
+    let db: NonNullable<Connection['db']>;
+    let migrated: unknown;
+    let admin: ReturnType<typeof credential>;
+
+    const settings = (businessSlug: string, email: string) => ({
+      business: {
+        name: 'Fictional Salon',
+        slug: businessSlug,
+        contact: {
+          phoneE164: '+2348012345678',
+          whatsappE164: null,
+          email: null,
+          address: {
+            line1: null,
+            line2: null,
+            city: 'Lagos',
+            state: 'Lagos',
+            countryCode: 'NG',
+          },
+        },
+        openingHours: Array.from({ length: 7 }, (_, i) => ({
+          isoWeekday: i + 1,
+          intervals: [],
+        })),
+      },
+      owner: { email, displayName: 'Fictional Owner' },
+    });
+
+    beforeAll(async () => {
+      if (
+        !uri ||
+        uri === process.env.MONGODB_URI ||
+        isolatedTestDatabaseName(uri) !== 'salon_test_002' ||
+        process.env.AUTH_PERSISTENCE_TEST_DATABASE !== 'salon_test_002' ||
+        new mongoose.mongo.MongoClient(uri).options.dbName !==
+          'salon_test_002' ||
+        (process.env.MONGODB_URI &&
+          new mongoose.mongo.MongoClient(process.env.MONGODB_URI).options
+            .dbName === 'salon_test_002')
+      )
+        throw new Error('Use only the authorized retaining Atlas database.');
+      const config = new ConfigService({
+        NODE_ENV: 'production',
+        FRONTEND_ORIGIN: origin,
+        DEFAULT_BUSINESS_SLUG: slug,
+        TRUSTED_PROXY_CIDRS: [],
+        AUTH_CSRF_HMAC_KEY: Buffer.alloc(32, 21),
+        AUTH_AUDIT_HMAC_KEY: Buffer.alloc(32, 22),
+        AUTH_RATE_LIMIT_HMAC_KEY: Buffer.from(tag.padEnd(32, 'x')),
+        AUTH_TOTP_KEYRING: {
+          currentKeyId: 'primary',
+          keys: new Map([['primary', Buffer.alloc(32, 23)]]),
+        },
+        AUTH_SESSION_IDLE_MINUTES: 30,
+        AUTH_SESSION_ABSOLUTE_HOURS: 12,
+        AUTH_RATE_LIMIT_POLICIES: parseAuthRatePolicies(
+          '{"login":{"ipLimit":80},"emailVerificationResend":{"ipLimit":80},"invitationCreation":{"ipLimit":80}}',
+        ),
+      });
+      const fixture = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
+          MongooseModule.forRoot(uri, {
+            autoCreate: false,
+            autoIndex: false,
+            retryAttempts: 0,
+            serverSelectionTimeoutMS: 10000,
+          }),
+          AuthModule,
+        ],
+      })
+        .overrideProvider(ConfigService)
+        .useValue(config)
+        .overrideProvider(OnboardingMail)
+        .useValue({
+          send: (message: OnboardingMessage) => {
+            if (unavailableMailboxes.has(message.email))
+              return Promise.reject(new Error('Fixture mail unavailable.'));
+            messages.push(message);
+            return Promise.resolve();
+          },
+        })
+        .compile();
+      app = fixture.createNestApplication<NestExpressApplication>({
+        logger: false,
+      });
+      const store = fixture.get<RateLimitStore, RateLimitStore>(
+        RATE_LIMIT_STORE,
+      );
+      rateAdmissions = jest.spyOn(store, 'admit');
+      app.use((req: Request, _res: ExpressResponse, next: NextFunction) => {
+        requestIds.push(authRequestId(req));
+        next();
+      });
+      connection = fixture.get<Connection>(getConnectionToken());
+      if (connection.db?.databaseName !== 'salon_test_002')
+        throw new Error('Wrong connected database.');
+      db = connection.db;
+      await deployDatabaseIndexes(db, 'verify', 'phase-3-http-preflight');
+      await probeTransactions(connection);
+      migrated = await db
+        .collection(migrationCollection)
+        .find()
+        .sort({ migrationId: 1 })
+        .toArray();
+      expect(migrated).toHaveLength(2);
+      configureHttpApplication(app, config);
+      await app.init();
+    }, 60_000);
+
+    afterAll(async () => {
+      try {
+        if (!db || !migrated) return;
+        const emailNormalized = { $regex: `-${tag}@example\\.test$` };
+        const users = await db
+          .collection('users')
+          .find({ emailNormalized })
+          .toArray();
+        const userId = { $in: users.map((user) => user._id) };
+        const businesses = await db
+          .collection('businesses')
+          .find({ slug: { $in: [slug, `foreign-${tag}`] } })
+          .toArray();
+        const businessId = { $in: businesses.map((business) => business._id) };
+        for (const collection of [
+          'authSessions',
+          'authInvitations',
+          'emailVerificationTokens',
+          'memberships',
+        ])
+          await db.collection(collection).deleteMany({ businessId });
+        for (const collection of ['totpCredentials', 'totpRecoveryCodes'])
+          await db.collection(collection).deleteMany({ userId });
+        await db
+          .collection('authChallenges')
+          .deleteMany({ $or: [{ userId }, { selector: { $in: selectors } }] });
+        await db
+          .collection('authSecurityEvents')
+          .deleteMany({ requestId: { $in: requestIds } });
+        await db.collection('authRateLimits').deleteMany({
+          keyHash: {
+            $in: rateAdmissions.mock.calls.map(([bucket]) => bucket.keyHash),
+          },
+        });
+        await db.collection('businesses').deleteMany({ _id: businessId });
+        await db.collection('users').deleteMany({ emailNormalized });
+        expect(
+          await db
+            .collection(migrationCollection)
+            .find()
+            .sort({ migrationId: 1 })
+            .toArray(),
+        ).toEqual(migrated);
+        await deployDatabaseIndexes(db, 'verify', 'phase-3-http-postflight');
+      } finally {
+        await app?.close();
+      }
+    }, 60_000);
+
+    function credential(response: Response) {
+      const headers = response.headers['set-cookie'] as unknown as string[];
+      const cookie = headers.find((row) => !row.includes('=;'))!.split(';')[0];
+      const parsed = parseOpaqueCredential(
+        cookie.slice(cookie.indexOf('=') + 1),
+      );
+      if (parsed && cookie.includes('challenge'))
+        selectors.push(parsed.selector);
+      return {
+        cookie,
+        csrf: (response.body as { csrfToken: string }).csrfToken,
+      };
+    }
+
+    function post(
+      path: string,
+      body: object,
+      auth?: { cookie: string; csrf: string },
+      from = origin,
+    ) {
+      const call = request(app.getHttpServer())
+        .post(`/api/v1${path}`)
+        .set('Origin', from)
+        .set('X-Request-Id', tag);
+      if (auth) call.set('Cookie', auth.cookie).set('X-CSRF-Token', auth.csrf);
+      return call.send(body);
+    }
+
+    async function bootstrap() {
+      return credential(await post('/auth/csrf', {}).expect(200));
+    }
+
+    function mailed(email: string, kind: OnboardingMessage['kind']) {
+      const message = messages.findLast(
+        (item) => item.email === email && item.kind === kind,
+      );
+      expect(message).toBeDefined();
+      return new URLSearchParams(new URL(message!.link).hash.slice(1)).get(
+        'token',
+      )!;
+    }
+
+    it('provisions only one owner under concurrency and verifies email and initial TOTP', async () => {
+      const input = settings(slug, ownerEmail);
+      const attempt = (email: string) =>
+        provisionFirstOwner(connection, slug, settings(slug, email), () =>
+          Promise.resolve(password),
+        );
+      const winners = await Promise.allSettled([
+        attempt(ownerEmail),
+        attempt(ownerEmail),
+      ]);
+      expect(
+        winners.filter((item) => item.status === 'fulfilled'),
+      ).toHaveLength(1);
+      const owner = await db
+        .collection('users')
+        .findOne({ emailNormalized: ownerEmail });
+      expect(owner?.passwordHash).toMatch(/^\$argon2id\$/);
+      expect(
+        await verifyPassword(owner?.passwordHash as string, password),
+      ).toBe(true);
+      const prompt = jest.fn(() => Promise.resolve(password));
+      await expect(
+        provisionFirstOwner(connection, slug, input, prompt),
+      ).rejects.toThrow('not permitted');
+      expect(prompt).not.toHaveBeenCalled();
+      await post(
+        '/auth/login',
+        { email: ownerEmail, password },
+        await bootstrap(),
+      ).expect(403);
+      await post('/auth/email-verification/resend', {
+        email: ownerEmail,
+      }).expect(202);
+      const expired = mailed(ownerEmail, 'VERIFICATION');
+      await db
+        .collection('emailVerificationTokens')
+        .updateOne(
+          { userId: owner?._id },
+          { $set: { expiresAt: new Date(0) } },
+        );
+      await post('/auth/email-verification/confirm', { token: expired }).expect(
+        400,
+      );
+      await post('/auth/email-verification/resend', {
+        email: ownerEmail,
+      }).expect(202);
+      const token = mailed(ownerEmail, 'VERIFICATION');
+      await post(
+        '/auth/email-verification/confirm',
+        { token },
+        undefined,
+        'https://foreign.example',
+      ).expect(403);
+      await post('/auth/email-verification/confirm', { token }).expect(204);
+      await post('/auth/email-verification/confirm', { token }).expect(400);
+      const login = await post(
+        '/auth/login',
+        { email: ownerEmail, password },
+        await bootstrap(),
+      ).expect(202);
+      const factor = credential(login);
+      const enrollment = await post('/auth/2fa/enrolment', {}, factor).expect(
+        200,
+      );
+      const { manualKey } = enrollment.body as { manualKey: string };
+      const code = await generateTotp(manualKey, new Date());
+      const session = await post(
+        '/auth/2fa/enrolment/confirm',
+        { code },
+        factor,
+      ).expect(200);
+      expect(
+        (session.body as { recoveryCodes: string[] }).recoveryCodes,
+      ).toHaveLength(10);
+      expect(
+        await db
+          .collection('totpRecoveryCodes')
+          .countDocuments({ userId: owner?._id }),
+      ).toBe(10);
+      await post('/auth/2fa/enrolment/confirm', { code }, factor).expect(401);
+      admin = credential(session);
+    }, 90_000);
+
+    it('reissues, rejects stale proofs, rolls back a failed acceptance and activates exactly once', async () => {
+      const input = {
+        email: inviteEmail,
+        displayName: 'Fictional Staff',
+        roles: ['RECEPTIONIST'],
+      };
+      await post(inviteBase, { ...input, roles: ['OWNER'] }, admin).expect(422);
+      await post(
+        inviteBase,
+        { ...input, businessId: new Types.ObjectId() },
+        admin,
+      ).expect(400);
+      const initial = await post(inviteBase, input, admin).expect(201);
+      const old = initial.body as { id: string; membershipId: string };
+      const oldToken = mailed(inviteEmail, 'INVITATION');
+      const replacement = await post(
+        `${inviteBase}/${old.id}/resend`,
+        {},
+        admin,
+      ).expect(200);
+      const next = replacement.body as typeof old;
+      expect(next.id).not.toEqual(old.id);
+      expect(next.membershipId).toEqual(old.membershipId);
+      const token = mailed(inviteEmail, 'INVITATION');
+      const accept = { token, displayName: input.displayName, password };
+      const challenge = await bootstrap();
+      await post(
+        '/auth/invitations/accept',
+        { ...accept, token: oldToken },
+        challenge,
+      ).expect(400);
+      await post(
+        '/auth/invitations/accept',
+        { ...accept, password: 'short' },
+        challenge,
+      ).expect(422);
+      const verification = app.get(EmailVerificationService);
+      const rollback = jest
+        .spyOn(verification, 'issue')
+        .mockRejectedValueOnce(new Error('fixture rollback'));
+      await post('/auth/invitations/accept', accept, challenge).expect(503);
+      rollback.mockRestore();
+      expect(
+        (
+          await db
+            .collection('authInvitations')
+            .findOne({ _id: new Types.ObjectId(next.id) })
+        )?.status,
+      ).toBe('PENDING');
+      expect(
+        (await db.collection('users').findOne({ emailNormalized: inviteEmail }))
+          ?.passwordHash,
+      ).toBeNull();
+      const concurrent = await Promise.all([
+        post('/auth/invitations/accept', accept, challenge),
+        post('/auth/invitations/accept', accept, challenge),
+      ]);
+      expect(concurrent.map((result) => result.status).sort()).toEqual([
+        202, 409,
+      ]);
+      const membershipId = new Types.ObjectId(next.membershipId);
+      expect(
+        (await db.collection('memberships').findOne({ _id: membershipId }))
+          ?.status,
+      ).toBe('INVITED');
+      await post('/auth/email-verification/confirm', {
+        token: mailed(inviteEmail, 'VERIFICATION'),
+      }).expect(204);
+      const loginProof = await bootstrap();
+      const login = await Promise.all([
+        post('/auth/login', { email: inviteEmail, password }, loginProof),
+        post('/auth/login', { email: inviteEmail, password }, loginProof),
+      ]);
+      expect(login.map((result) => result.status).sort()).toEqual([200, 401]);
+      expect(
+        await db.collection('authSessions').countDocuments({ membershipId }),
+      ).toBe(1);
+      expect(
+        (await db.collection('memberships').findOne({ _id: membershipId }))
+          ?.status,
+      ).toBe('ACTIVE');
+      const receptionist = credential(
+        login.find((result) => result.status === 200)!,
+      );
+      await post(inviteBase, input, receptionist).expect(403);
+      const revokedEmail = `revoked-${tag}@example.test`;
+      const revoked = await post(
+        inviteBase,
+        { ...input, email: revokedEmail },
+        admin,
+      ).expect(201);
+      const revokedId = (revoked.body as { id: string }).id;
+      const inventory = await request(app.getHttpServer())
+        .get(`/api/v1${inviteBase}`)
+        .set('Cookie', admin.cookie)
+        .query({ limit: '1' })
+        .expect(200);
+      const page = inventory.body as {
+        items: { id: string }[];
+        nextCursor: string;
+      };
+      expect(page.items).toHaveLength(1);
+      expect(typeof page.items[0].id).toBe('string');
+      expect(typeof page.nextCursor).toBe('string');
+      await request(app.getHttpServer())
+        .delete(`/api/v1${inviteBase}/${revokedId}`)
+        .set('Origin', origin)
+        .set('Cookie', admin.cookie)
+        .set('X-CSRF-Token', admin.csrf)
+        .send({})
+        .expect(204);
+      await post(
+        '/auth/invitations/accept',
+        { ...accept, token: mailed(revokedEmail, 'INVITATION') },
+        await bootstrap(),
+      ).expect(400);
+    }, 90_000);
+
+    it('rejects foreign and superseded invitation challenges and onboards a manager with TOTP', async () => {
+      const email = `manager-${tag}@example.test`;
+      const input = {
+        email,
+        displayName: 'Fictional Manager',
+        roles: ['MANAGER'],
+      };
+      const foreignSlug = `foreign-${tag}`;
+      const foreign = await provisionFirstOwner(
+        connection,
+        foreignSlug,
+        settings(foreignSlug, `foreign-${tag}@example.test`),
+        () => Promise.resolve(password),
+      );
+      const first = await post(inviteBase, input, admin).expect(201);
+      const id = new Types.ObjectId((first.body as { id: string }).id);
+      const invitations = db.collection('authInvitations');
+      const initial = await invitations.findOne({ _id: id });
+      const token = mailed(email, 'INVITATION');
+      const acceptance = { token, displayName: input.displayName, password };
+      const preAuth = await bootstrap();
+      await invitations.updateOne(
+        { _id: id },
+        { $set: { businessId: new Types.ObjectId(foreign.businessId) } },
+      );
+      await post('/auth/invitations/accept', acceptance, preAuth).expect(400);
+      await post(`${inviteBase}/${id.toHexString()}/resend`, {}, admin).expect(
+        404,
+      );
+      await invitations.updateOne(
+        { _id: id },
+        { $set: { businessId: initial!.businessId } },
+      );
+      await post('/auth/invitations/accept', acceptance, preAuth).expect(202);
+      await post('/auth/email-verification/confirm', {
+        token: mailed(email, 'VERIFICATION'),
+      }).expect(204);
+      const stale = credential(
+        await post(
+          '/auth/login',
+          { email, password },
+          await bootstrap(),
+        ).expect(202),
+      );
+      await post('/auth/2fa/enrolment', {}, stale).expect(200);
+      await invitations.updateOne(
+        { _id: id },
+        { $set: { expiresAt: new Date(Date.now() - 1_000) } },
+      );
+      const second = await post(inviteBase, input, admin).expect(201);
+      expect((second.body as { id: string }).id).not.toEqual(id.toHexString());
+      await post('/auth/2fa/enrolment', {}, stale).expect(401);
+      await post(
+        '/auth/invitations/accept',
+        { ...acceptance, token: mailed(email, 'INVITATION') },
+        await bootstrap(),
+      ).expect(202);
+      await post('/auth/email-verification/confirm', {
+        token: mailed(email, 'VERIFICATION'),
+      }).expect(204);
+      const fresh = credential(
+        await post(
+          '/auth/login',
+          { email, password },
+          await bootstrap(),
+        ).expect(202),
+      );
+      const setup = await post('/auth/2fa/enrolment', {}, fresh).expect(200);
+      const code = await generateTotp(
+        (setup.body as { manualKey: string }).manualKey,
+        new Date(),
+      );
+      const manager = credential(
+        await post('/auth/2fa/enrolment/confirm', { code }, fresh).expect(200),
+      );
+      await post(inviteBase, input, manager).expect(403);
+      const staff = {
+        email: `profile-${tag}@example.test`,
+        displayName: 'Fictional Profile',
+        roles: ['STAFF'],
+      };
+      await post(inviteBase, staff, manager).expect(201);
+      await post(
+        '/auth/invitations/accept',
+        {
+          token: mailed(staff.email, 'INVITATION'),
+          displayName: staff.displayName,
+          password,
+        },
+        await bootstrap(),
+      ).expect(202);
+      await post('/auth/email-verification/confirm', {
+        token: mailed(staff.email, 'VERIFICATION'),
+      }).expect(204);
+      await post(
+        '/auth/login',
+        { email: staff.email, password },
+        await bootstrap(),
+      ).expect(403);
+    }, 90_000);
+
+    it('rate-limits generic resend and retains invitations across mail delivery failure', async () => {
+      const email = `unavailable-${tag}@example.test`;
+      unavailableMailboxes.add(email);
+      const input = {
+        email,
+        displayName: 'Fictional Recipient',
+        roles: ['RECEPTIONIST'],
+      };
+      const response = await post(inviteBase, input, admin).expect(201);
+      const requestId = requestIds.at(-1);
+      const id = (response.body as { id: string }).id;
+      const events = db.collection('authSecurityEvents');
+      let delivery = await events.findOne({
+        requestId,
+        eventType: 'ONBOARDING_MAIL',
+      });
+      for (let attempt = 0; !delivery && attempt < 10; attempt++) {
+        await pause(150);
+        delivery = await events.findOne({
+          requestId,
+          eventType: 'ONBOARDING_MAIL',
+        });
+      }
+      expect(delivery?.outcome).toBe('FAILURE');
+      expect(
+        await db
+          .collection('authInvitations')
+          .findOne({ _id: new Types.ObjectId(id) }),
+      ).toMatchObject({ status: 'PENDING', emailNormalizedSnapshot: email });
+      unavailableMailboxes.delete(email);
+      await post(`${inviteBase}/${id}/resend`, {}, admin).expect(200);
+      expect(mailed(email, 'INVITATION')).toBeTruthy();
+      const unknown = { email: `unknown-${tag}@example.test` };
+      for (let attempt = 0; attempt < 3; attempt++)
+        await post('/auth/email-verification/resend', unknown).expect(202, {
+          message: 'If verification is available, you will receive an email.',
+        });
+      await post('/auth/email-verification/resend', unknown).expect(429);
+      expect(messages.some((item) => item.email === unknown.email)).toBe(false);
+    }, 90_000);
+  },
+);
