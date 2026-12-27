@@ -27,7 +27,7 @@ The final Phase 3 suite passed all four tests in 203.096 seconds. Concurrent acc
 Run from `backend/` with the dedicated URI in the root environment file.
 
 ```powershell
-$env:AUTH_PERSISTENCE_DATABASE = 'salon_test_002'
+$env:AUTH_PERSISTENCE_TEST_DATABASE = 'salon_test_002'
 $env:AUTH_PERSISTENCE_REQUIRED = '1'
 node --env-file=../.env --experimental-vm-modules ../node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand --testTimeout=60000 --runTestsByPath test/auth-onboarding-persistence.e2e-spec.ts
 ```

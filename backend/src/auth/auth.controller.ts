@@ -5,6 +5,7 @@ import {
   Header,
   HttpCode,
   Post,
+  Query,
   Req,
   Res,
   UseGuards,
@@ -77,7 +78,10 @@ export class AuthController {
 
   @Get('csrf')
   @Header('Cache-Control', 'no-store')
-  async getCsrf(@Req() request: Request) {
+  async getCsrf(
+    @Req() request: Request,
+    @Query() query: Record<string, unknown>,
+  ) {
     const origin = request.headers.origin;
     if (origin !== undefined) this.csrf.assertOrigin(request);
     const challenge = readRawAuthCookie(
@@ -88,9 +92,24 @@ export class AuthController {
       request.headers.cookie,
       this.cookies.sessionName,
     );
-    const kind = session ? 'session' : challenge ? 'challenge' : null;
-    const credential = session ?? challenge;
-    if (!kind || !credential) throw authenticationRequired();
+    if (
+      Object.keys(query).some((key) => key !== 'kind') ||
+      (query.kind !== undefined && query.kind !== 'challenge')
+    ) {
+      throw authError(
+        400,
+        'INVALID_AUTH_INPUT',
+        'Invalid authentication input.',
+      );
+    }
+    const kind =
+      query.kind === 'challenge'
+        ? 'challenge'
+        : session
+          ? 'session'
+          : 'challenge';
+    const credential = kind === 'session' ? session : challenge;
+    if (!credential) throw authenticationRequired();
     const result = await this.auth.getCsrfForCredential(kind, credential);
     return {
       csrfToken: result.csrfToken,

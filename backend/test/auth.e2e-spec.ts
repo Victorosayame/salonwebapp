@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals';
+import { inspect } from 'node:util';
 import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
@@ -85,6 +86,7 @@ describe('Phase 2 authentication HTTP contracts', () => {
   const limiter = {
     enforce: jest.fn(() => Promise.resolve()),
   };
+  const captureLog = jest.fn<(...values: unknown[]) => void>();
   let app: NestExpressApplication;
 
   beforeAll(async () => {
@@ -108,6 +110,7 @@ describe('Phase 2 authentication HTTP contracts', () => {
       ],
     }).compile();
     app = module.createNestApplication<NestExpressApplication>();
+    app.useLogger({ log: captureLog, error: captureLog, warn: captureLog });
     configureHttpApplication(app, config);
     await app.init();
   });
@@ -233,6 +236,30 @@ describe('Phase 2 authentication HTTP contracts', () => {
       message: 'Invalid email or password.',
     });
     expect(response.body).toHaveProperty('requestId');
+  });
+
+  it('maps an internal login error without logging or returning fixture credentials', async () => {
+    const password = 'Fictional private login password';
+    const csrf = deriveCsrfToken('challenge', challenge.token, csrfKey);
+    const secrets = [password, csrf, challenge.token, session.token];
+    auth.login.mockRejectedValueOnce(new Error(secrets.join(' ')));
+
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrf)
+      .set('Cookie', `__Host-salon_auth_challenge=${challenge.token}`)
+      .send({ email: 'owner@example.test', password })
+      .expect(503);
+
+    expect(response.body).toMatchObject({
+      code: 'AUTH_DEPENDENCY_UNAVAILABLE',
+    });
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['set-cookie']).toBeUndefined();
+    const output =
+      response.text + inspect(captureLog.mock.calls, { depth: null });
+    expect(secrets.some((value) => output.includes(value))).toBe(false);
   });
 
   it('uses the session guard for current authentication and excludes persistence secrets', async () => {

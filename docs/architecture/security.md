@@ -24,6 +24,28 @@ Invitation creation derives actor and business authority from a live active memb
 
 For Phase 2, the API sets host scoped, HTTP-only cookies with `SameSite=Lax` and requires same-site HTTPS frontend and API origins in production. The session cookie expires at the absolute deadline. MongoDB state also enforces the earlier idle deadline. The CSRF token returned in JSON is bound to the exact credential cookie. CSRF retrieval leaves idle expiry unchanged and auth responses carrying CSRF values use `Cache-Control: no-store`.
 
+## Phase 4 password controls
+
+Recovery returns the same admitted response regardless of account eligibility or mail outcome. Each 30 minute reset token binds the selector and verifier digest to the global user ID, normalized verified email and verification timestamp at issuance. Auth links use a configured HTTPS origin and a URL fragment, with tracking disabled. Opening or previewing a link leaves the proof untouched, including for email scanners. Explicit verification discloses no identity, leaves the proof unchanged and shares an attempt budget with reset.
+
+Only a successful reset transaction consumes the token. The same commit replaces the password, revokes all sessions and incomplete password proofs across businesses, and records success. Reset preserves email verification, TOTP, account status and membership state. Signed in change requires the current password, a live session with Origin and CSRF checks, and fresh TOTP when applicable. Change revokes every session including the caller and returns an empty `204` that expires both auth cookies. This invalidates their derived CSRF proof. The client discards its in-memory value.
+
+The approved Resend adapter sits behind the auth mail port. Reset mail and security notices follow confirmed commits. Delivery failures record controlled event codes without email addresses, links, credentials or raw provider errors. See the [Phase 4 specification](../specs/0004-phase-4-password-recovery-and-changes.md).
+
+## Phase 5 authenticator recovery and session controls
+
+A password proven login challenge and one individually salted, single-use recovery code grant a restricted replacement challenge. The server binds it to the global user, live membership and current factor, enforces a fixed five minute deadline, and denies consumed challenges independently of TTL cleanup. The old authenticator stays active until an unused, fresh TOTP from the pending replacement is proved. One transaction consumes the challenge, cuts over the factor, replaces the complete code set and revokes prior sessions across businesses. Plaintext codes are returned once after commit.
+
+Session inventory, individual revocation, and revocation of all other sessions are scoped to the current business. Administrative revocation is also scoped to the admin's business and guarded by live role checks. The bulk self action requires backend verified password reauthentication less than ten minutes old and fresh TOTP when an active factor or current role requires it. The backend rechecks the live session and proof before commit. Bulk leaves the current session active. Individual current-session revocation expires both auth cookies. Account-wide password, factor and identity status changes use global revocation.
+
+Recovery-code use, authenticator replacement and effective Phase 5 session revocation commit sanitized security events with the state change and attempt notices after commit. Membership role or status changes also append membership authorization history. Optional enrollment, routine factor replacement, factor disablement and complete factor-loss support recovery remain outside this phase. See the [Phase 5 specification](../specs/0004-phase-5-authenticator-and-sessions.md).
+
+A globally active TOTP factor applies in all eligible memberships, including receptionist memberships. Sign-in, reauthentication and password change share the active factor's rolling failure window. A valid recovery code remains available during an active factor block. Reauthentication rotates the opaque session and its CSRF proof while preserving the original absolute expiry. Recovery-code regeneration consumes the recent password and TOTP grant.
+
+New authentication security events use `AUTH_AUDIT_RETENTION_DAYS` to calculate `expiresAt`. The development default is 180 days. Production retention approval, live notification evidence and a rollout that drains earlier authentication and lifecycle writers are release gates. [Phase 5 release checklist and cutover procedure](../verification/spec-0004-phase-5-release-closure.md)
+
+Phase 6 proposes browser acceptance of host-only API cookies on configured same-site HTTPS origins. Clear email-link fragments after reading them and submit proofs only after explicit user interaction. Keep CSRF, form credentials, setup keys and one-time codes in memory. A stale tab can refresh safe state or reauthenticate before asking the user to resubmit. Browser code uses the exact proof type and the server remains authoritative for live session, role and tenant policy. See the [Phase 6 verification checklist](../verification/spec-0004-phase-6-readiness.md).
+
 ## Authorisation
 Administrative policy is centred on `OWNER`, `MANAGER`, and `STAFF`. The persistence model also retains the SPEC 0003 `RECEPTIONIST` and `CUSTOMER` roles.
 - Owner: full business access, subject to last owner protection and recent reauthentication for sensitive security operations.

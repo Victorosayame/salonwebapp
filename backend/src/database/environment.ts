@@ -1,5 +1,10 @@
 import mongoose from 'mongoose';
 import {
+  DAY_MS,
+  DEFAULT_AUTH_AUDIT_RETENTION_DAYS,
+} from '../auth/audit-retention';
+import { isEmail } from 'class-validator';
+import {
   parseAuthRatePolicies,
   parseTrustedProxies,
 } from '../rate-limit/rate-limit.config';
@@ -64,6 +69,7 @@ export function validateEnvironment(values: Record<string, unknown>) {
 
   return {
     ...values,
+    ...validateAuthMail(values, String(FRONTEND_ORIGIN)),
     API_PORT,
     MONGODB_URI,
     FRONTEND_ORIGIN,
@@ -96,7 +102,74 @@ export function validateEnvironment(values: Record<string, unknown>) {
       values.AUTH_SESSION_ABSOLUTE_HOURS ?? 12,
       'AUTH_SESSION_ABSOLUTE_HOURS',
     ),
+    AUTH_AUDIT_RETENTION_DAYS: positiveInteger(
+      values.AUTH_AUDIT_RETENTION_DAYS ?? DEFAULT_AUTH_AUDIT_RETENTION_DAYS,
+      'AUTH_AUDIT_RETENTION_DAYS',
+      DAY_MS,
+    ),
     TRUSTED_PROXY_CIDRS: parseTrustedProxies(values.TRUSTED_PROXY_CIDRS),
+  };
+}
+
+function validateAuthMail(
+  values: Record<string, unknown>,
+  frontendOrigin: string,
+) {
+  const provider = values.AUTH_EMAIL_PROVIDER ?? 'disabled';
+  const enableRecovery = values.AUTH_PASSWORD_RECOVERY_ENABLED ?? 'false';
+  const production = values.NODE_ENV === 'production';
+  if (provider !== 'disabled' && provider !== 'resend')
+    throw new Error('AUTH_EMAIL_PROVIDER must be disabled or resend.');
+  if (enableRecovery !== 'true' && enableRecovery !== 'false')
+    throw new Error('AUTH_PASSWORD_RECOVERY_ENABLED must be true or false.');
+  const linkOrigin = values.AUTH_PUBLIC_FRONTEND_URL || frontendOrigin;
+  const recoveryResponseMs = Number(
+    values.AUTH_PASSWORD_RECOVERY_RESPONSE_MS ?? 1800,
+  );
+  if (
+    !Number.isSafeInteger(recoveryResponseMs) ||
+    recoveryResponseMs < 100 ||
+    recoveryResponseMs > 5_000
+  )
+    throw new Error(
+      'AUTH_PASSWORD_RECOVERY_RESPONSE_MS must be between 100 and 5000.',
+    );
+  if (
+    typeof linkOrigin !== 'string' ||
+    (linkOrigin !== frontendOrigin && linkOrigin !== frontendOrigin + '/') ||
+    (production &&
+      (provider === 'resend' || enableRecovery === 'true') &&
+      !linkOrigin.startsWith('https://'))
+  )
+    throw new Error(
+      'AUTH_PUBLIC_FRONTEND_URL must match the approved frontend origin.',
+    );
+  if (production && enableRecovery === 'true' && provider !== 'resend')
+    throw new Error(
+      'Production password recovery requires configured auth mail.',
+    );
+  if (provider === 'resend') {
+    const from = values.AUTH_EMAIL_FROM;
+    const key = values.RESEND_API_KEY;
+    const sender =
+      typeof from === 'string' && /^[^<>\r\n]+ <([^<>]+)>$/.exec(from);
+    if (
+      typeof from !== 'string' ||
+      from.length > 254 ||
+      /[\r\n]/.test(from) ||
+      !isEmail(sender ? sender[1] : from)
+    )
+      throw new Error('AUTH_EMAIL_FROM must be a valid sender.');
+    if (typeof key !== 'string' || !/^re_[A-Za-z0-9_-]+$/.test(key))
+      throw new Error('RESEND_API_KEY must be a valid sending key.');
+  }
+  return {
+    AUTH_EMAIL_PROVIDER: provider,
+    AUTH_PUBLIC_FRONTEND_URL: new URL(linkOrigin).origin,
+    AUTH_PASSWORD_RECOVERY_RESPONSE_MS: recoveryResponseMs,
+    AUTH_PASSWORD_RECOVERY_ENABLED: production
+      ? enableRecovery === 'true'
+      : enableRecovery === 'true' || values.NODE_ENV === 'test',
   };
 }
 
@@ -108,12 +181,16 @@ function requiredAuthKey(raw: unknown, name: string): Buffer {
   throw new Error(`${name} must be a base64url encoded 32 byte key.`);
 }
 
-function positiveInteger(raw: unknown, name: string): number {
+function positiveInteger(
+  raw: unknown,
+  name: string,
+  unitMs = 3_600_000,
+): number {
   const value = Number(raw);
   if (
     !Number.isSafeInteger(value) ||
     value <= 0 ||
-    value * 3_600_000 > Number.MAX_SAFE_INTEGER / 2
+    value * unitMs > Number.MAX_SAFE_INTEGER / 2
   )
     throw new Error(`${name} must be a positive integer.`);
   return value;

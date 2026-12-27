@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuthSecurityModule } from '../auth/auth-security.module';
 
 import { BusinessesModule } from '../businesses/businesses.module';
 import { MembershipsModule } from '../memberships/memberships.module';
@@ -7,7 +8,12 @@ import { BusinessProvisioningService } from './business-provisioning.service';
 import { OwnershipLifecycleService } from './ownership-lifecycle.service';
 
 @Module({
-  imports: [BusinessesModule, UsersModule, MembershipsModule],
+  imports: [
+    BusinessesModule,
+    UsersModule,
+    MembershipsModule,
+    AuthSecurityModule,
+  ],
   providers: [BusinessProvisioningService, OwnershipLifecycleService],
   exports: [
     BusinessesModule,

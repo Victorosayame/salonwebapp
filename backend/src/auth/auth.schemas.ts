@@ -164,6 +164,8 @@ export const PasswordResetTokenSchema = new Schema(
   {
     ...token,
     userId,
+    emailNormalizedSnapshot: { ...text, lowercase: true, trim: true },
+    emailVerifiedAtSnapshot: date,
     usedAt: nullableDate,
     revokedAt: nullableDate,
     schemaVersion,
@@ -255,6 +257,11 @@ export const TotpCredentialSchema = new Schema(
     },
     failureCount: { ...count, default: 0 },
     blockedUntil: nullableDate,
+    recentFailureTimes: {
+      type: [Date],
+      default: undefined,
+      validate: (values: Date[]) => values.length <= 10,
+    },
     activatedAt: nullableDate,
     revokedAt: nullableDate,
     replacedByCredentialId: nullableId('TotpCredential'),
@@ -313,6 +320,7 @@ export const AuthChallengeSchema = new Schema(
     membershipId: nullableId('Membership'),
     membershipHistoryEventId: nullableId(),
     replacesTotpCredentialId: nullableId('TotpCredential'),
+    proofTotpCredentialId: nullableId('TotpCredential'),
     onboardingInvitationId: nullableId('AuthInvitation'),
     type: choice([
       'PRE_AUTH',

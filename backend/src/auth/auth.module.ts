@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
 
 import { RateLimitModule } from '../rate-limit/rate-limit.module';
 import { CorePersistenceModule } from '../core/core-persistence.module';
@@ -8,22 +7,33 @@ import { AuthCookieService } from './auth-cookie.service';
 import { AuthService } from './auth.service';
 import { AuthBootstrapGuard, CsrfGuard, SessionAuthGuard } from './auth.guards';
 import { CsrfService } from './csrf.service';
-import { authModels } from './auth.schemas';
+import { AuthSecurityModule } from './auth-security.module';
 import {
   OnboardingController,
   InvitationController,
 } from './onboarding.controller';
 import { EmailVerificationService } from './email-verification.service';
 import { InvitationService } from './invitation.service';
-import { OnboardingMail } from './onboarding-mail';
+import {
+  PasswordController,
+  PasswordExceptionFilter,
+} from './password.controller';
+import { PasswordService } from './password.service';
+import { SessionAdministrationService } from './session-administration.service';
+import {
+  SessionAdministrationController,
+  SessionAdministrationFilter,
+} from './session-administration.controller';
 
 @Module({
-  imports: [
-    MongooseModule.forFeature(authModels),
-    RateLimitModule,
-    CorePersistenceModule,
+  imports: [AuthSecurityModule, RateLimitModule, CorePersistenceModule],
+  controllers: [
+    AuthController,
+    OnboardingController,
+    InvitationController,
+    PasswordController,
+    SessionAdministrationController,
   ],
-  controllers: [AuthController, OnboardingController, InvitationController],
   providers: [
     AuthService,
     AuthCookieService,
@@ -33,7 +43,10 @@ import { OnboardingMail } from './onboarding-mail';
     SessionAuthGuard,
     EmailVerificationService,
     InvitationService,
-    OnboardingMail,
+    PasswordService,
+    PasswordExceptionFilter,
+    SessionAdministrationService,
+    SessionAdministrationFilter,
   ],
   exports: [AuthService, CsrfGuard, SessionAuthGuard],
 })

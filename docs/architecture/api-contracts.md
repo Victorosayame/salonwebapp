@@ -91,6 +91,7 @@ Browser callers use credentialed requests from the configured frontend origin. C
 | `POST` | `/auth/email-verification/resend` | Request a new verification email with an enumeration-safe response |
 | `POST` | `/auth/email-verification/confirm` | Consume a one-time email verification token |
 | `POST` | `/auth/forgot-password` | Request recovery |
+| `POST` | `/auth/reset-password/verify` | Validate a reset token without changing it (Phase 4) |
 | `POST` | `/auth/reset-password` | Reset with a one time token |
 | `POST` | `/auth/change-password` | Change the signed-in user's password with fresh proof and revoke prior sessions |
 | `POST` | `/auth/invitations/accept` | Accept an administrative invitation and continue verification |
@@ -99,7 +100,7 @@ Administrative invitation creation, resend, revocation, and session revocation u
 
 ### Phase 3 onboarding contract
 
-This section records the approved Phase 3 contract. The described owner and invitation endpoints are pending implementation. Owner bootstrap uses a controlled deployment entry point. There is no public owner-registration endpoint.
+Phase 3 owner provisioning and invitation onboarding are implemented and verified with a test mail adapter. Production mail and authoritative staff profile linkage remain release dependencies. Owner bootstrap uses the deployment CLI. See the [implementation report](../verification/spec-0004-phase-3-implementation.md).
 
 | Method and route | Input and authority | Success |
 |---|---|---|
@@ -118,6 +119,49 @@ Phase 3 extends the existing login and TOTP verification routes for invited user
 Invitation creation has one canonical route. A successful resend or reissue returns a new invitation ID with the existing membership ID and invalidates superseded proof at commit. Acceptance keeps the membership invited. Session issuance follows completion of the applicable onboarding proofs.
 
 For invitees establishing their first password, invalid local password input returns `422 PASSWORD_POLICY_FAILED`. Existing identities prove their current password without replacing it. The standard `503 AUTH_DEPENDENCY_UNAVAILABLE` contract still applies to actual authentication dependency outages. Password input validation has no external dependency.
+
+### Phase 4 password contract
+
+All routes use `/api/v1`, JSON and `Cache-Control: no-store`. Public routes ignore session cookies and accept no tenant identifier. Reset proof goes in the POST body. See the [Phase 4 specification](../specs/0004-phase-4-password-recovery-and-changes.md#api-contracts) for validation and error precedence.
+
+Until `AUTH_PASSWORD_RECOVERY_ENABLED` is enabled, the public recovery routes return `404 NOT_FOUND` for otherwise valid requests. The authenticated change route uses its session and CSRF requirements independently.
+
+| Route (POST) | Request | Success |
+|---|---|---|
+| `/auth/forgot-password` | `{ email }` | Generic `202 { message: "If password reset is available, you will receive an email." }` regardless of account eligibility or mail outcome |
+| `/auth/reset-password/verify` | `{ token }` | `204`, no identity data or proof consumption |
+| `/auth/reset-password` | `{ token, newPassword }` | Empty `204` after atomic password replacement, proof consumption and session revocation across businesses. No cookie changes. |
+| `/auth/change-password` | `{ currentPassword, newPassword, code? }`, live session, approved Origin and CSRF | Empty `204` after commit, with session and auth challenge cookie expirations. No replacement credentials or CSRF value. |
+
+Verify and reset share rate limit budgets and return `400 INVALID_OR_EXPIRED_TOKEN` for unusable proof. The change route returns `401 REAUTHENTICATION_FAILED` for incorrect current password or required factor proof, including replay. Both mutations enforce the existing local password policy with `422 PASSWORD_POLICY_FAILED`.
+
+A reset link uses a URL fragment. Visits and previews do not call either proof endpoint. Verification can run after an explicit user action and leaves the token unchanged and usable. Both verification and reset check the global user ID, current verified email snapshots, verifier digest and expiry. Only the successful reset transaction consumes the proof.
+
+After password change, the client discards its in-memory CSRF value. CSRF proof is derived from the expired session or challenge cookie. The API uses no separate CSRF cookie. Resend delivery runs behind the internal mail port after commit. Delivery failures produce internal sanitized events and never change the admitted forgot password response.
+
+### Phase 5 authenticator and session contract
+
+Paths use `/api/v1`. Writes require JSON, approved Origin and CSRF bound to the exact live cookie. Credential and session responses are never cached. See the [Phase 5 API contracts](../specs/0004-phase-5-authenticator-and-sessions.md#api-contracts).
+
+| Method and route | Authority and effect |
+|---|---|
+| `POST /auth/2fa/recovery` | Password proven login challenge and one unused code. Returns `202` with a restricted five minute replacement challenge and its CSRF value. |
+| `GET /auth/csrf?kind=challenge` | Retrieve CSRF for the live challenge cookie without extending its deadline or changing state. |
+| `POST /auth/2fa/enrolment` and `POST /auth/2fa/enrolment/confirm` | Preserve initial enrollment and add a bound replacement branch. Confirmation requires fresh TOTP from the pending authenticator. Its successful transaction consumes the challenge, replaces the factor and code set, revokes prior proofs globally and issues one session. Returns the new plaintext code set once after commit. |
+| `POST /auth/2fa/recovery-codes/regenerate` | Full session and recent password and TOTP proof. Replaces the code set and returns the new plaintext codes once. |
+| `POST /auth/reauthenticate` | Verify current password and fresh TOTP when applicable, rotate the session and CSRF, and retain the original absolute expiry. |
+| `GET /auth/sessions` | Read paginated safe projections for the caller in the current business, without extending the session. |
+| `DELETE /auth/sessions/:sessionId` | Revoke one own session in the current business. Empty `204`. Clear auth cookies only if the target is the caller's current session. |
+| `POST /auth/sessions/revoke-others` | Revoke other sessions in the current business. Require live password proof less than ten minutes old and fresh TOTP at reauthentication when required. Missing or stale proof returns `403 REAUTHENTICATION_REQUIRED`. Empty `204` keeps current credentials. |
+| `DELETE /admin/sessions/:sessionId` and `DELETE /admin/memberships/:membershipId/sessions` | In-scope owner or authorized manager, recent password and TOTP proof. Empty `204`. Foreign targets are hidden with scoped `404` responses. |
+
+The server records security history for effective recovery and revocation operations in the same commit. Notification attempts follow commit and do not change the response. No Phase 5 route accepts tenant scope from caller input. Optional enrollment, routine factor replacement, disablement and complete factor-loss support recovery remain excluded.
+
+### Phase 6 browser integration proposal
+
+The proposal uses existing routes and adds no wire contract. `POST /auth/login` returns `200` with `user`, `currentMembership`, `session` and `csrfToken` after full proof. A `202` returns `next`, `challengeExpiresAt` and `csrfToken` for `ENROL_TOTP` or `VERIFY_TOTP`. Recovery returns the same restricted response fields with `next: "REPLACE_TOTP"`. `GET /auth/me` includes `activeMemberships`, which supplies display context instead of a business selection input. The configured business and exact session membership determine scope.
+
+The browser uses `GET /auth/csrf?kind=challenge` for challenge actions after reload and default `GET /auth/csrf` for existing session proof. Verification and password-reset tokens arrive at `/verify-email#token=…` and `/reset-password#token=…`. Invitation links arrive at `/invitations/accept#token=…`. The client submits each proof explicitly to its existing POST route. Password reset and change, logout and revocation use their existing empty `204` contracts. A customer-only membership has no sign-in contract in the implemented API. The existing `STAFF_PROFILE_REQUIRED` branch remains applicable. See the [Phase 6 proposal](../specs/0004-phase-6-final-authentication-acceptance.md).
 
 ## Administrative endpoints
 

@@ -23,6 +23,10 @@ export class CsrfService {
     if (request.headers.origin !== this.origin) throw invalidCsrf();
   }
 
+  assertOriginIfPresent(request: Pick<Request, 'headers'>): void {
+    if (request.headers.origin !== undefined) this.assertOrigin(request);
+  }
+
   assertJson(request: Pick<Request, 'headers'>): void {
     const contentType = request.headers['content-type'];
     if (

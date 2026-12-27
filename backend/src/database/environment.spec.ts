@@ -17,6 +17,42 @@ const valid = {
 };
 
 describe('startup configuration', () => {
+  it('requires configured Resend and a matching HTTPS origin for production recovery (P4-13)', () => {
+    const production = {
+      ...valid,
+      NODE_ENV: 'production',
+      FRONTEND_ORIGIN: 'https://salon.example',
+      AUTH_PASSWORD_RECOVERY_ENABLED: 'true',
+    };
+    expect(() => validateEnvironment(production)).toThrow(
+      'Production password recovery requires configured auth mail.',
+    );
+    const configured = {
+      ...production,
+      AUTH_EMAIL_PROVIDER: 'resend',
+      AUTH_EMAIL_FROM: 'Salon <auth@example.test>',
+      RESEND_API_KEY: 're_fixture',
+      AUTH_PUBLIC_FRONTEND_URL: 'https://salon.example/',
+    };
+    expect(validateEnvironment(configured)).toMatchObject({
+      AUTH_PASSWORD_RECOVERY_ENABLED: true,
+      AUTH_PUBLIC_FRONTEND_URL: 'https://salon.example',
+      AUTH_PASSWORD_RECOVERY_RESPONSE_MS: 1800,
+    });
+    expect(() =>
+      validateEnvironment({
+        ...configured,
+        AUTH_PUBLIC_FRONTEND_URL: 'https://foreign.example',
+      }),
+    ).toThrow('AUTH_PUBLIC_FRONTEND_URL');
+    expect(() =>
+      validateEnvironment({
+        ...configured,
+        RESEND_API_KEY: 'private-invalid-key',
+      }),
+    ).toThrow('RESEND_API_KEY');
+  });
+
   it('parses numeric settings and disables automatic indexes in production', () => {
     expect(validateEnvironment(valid)).toMatchObject({
       API_PORT: 4000,
@@ -24,11 +60,16 @@ describe('startup configuration', () => {
       MONGODB_SERVER_SELECTION_TIMEOUT_MS: 10_000,
       AUTH_SESSION_IDLE_MINUTES: 30,
       AUTH_SESSION_ABSOLUTE_HOURS: 12,
+      AUTH_AUDIT_RETENTION_DAYS: 180,
     });
     expect(
       validateEnvironment({ ...valid, NODE_ENV: 'production' })
         .MONGODB_AUTO_INDEX,
     ).toBe(false);
+    expect(
+      validateEnvironment({ ...valid, AUTH_AUDIT_RETENTION_DAYS: '90' })
+        .AUTH_AUDIT_RETENTION_DAYS,
+    ).toBe(90);
   });
 
   it.each([
@@ -46,6 +87,8 @@ describe('startup configuration', () => {
     ['AUTH_AUDIT_HMAC_KEY', 'invalid'],
     ['AUTH_TOTP_CURRENT_KID', 'missing'],
     ['AUTH_SESSION_IDLE_MINUTES', '0'],
+    ['AUTH_AUDIT_RETENTION_DAYS', '0'],
+    ['AUTH_AUDIT_RETENTION_DAYS', '1.5'],
   ])(
     'rejects invalid %s without printing its supplied value',
     (name, value) => {

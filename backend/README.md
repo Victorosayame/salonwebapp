@@ -4,6 +4,12 @@ SPEC 0003 adds persistence modules for the tenant root in `src/businesses/`, glo
 
 Codex runs routine backend checks. Unit and HTTP regression tests use test providers without Atlas. See the [database verification runbook](../docs/database-verification.md) for commands, results, and the isolated database requirements.
 
+## Authentication client integration
+
+Phase 6 uses the existing authentication endpoints and business scope from SPEC 0004. Match `FRONTEND_ORIGIN` to the exact Next.js web origin and use a compatible same-site HTTPS API origin in production. NestJS owns the host-only credentials, CSRF validation, role policy and tenant context. There is no customer-only login flow.
+
+First owner provisioning remains a protected CLI operation. Production staff activation requires authoritative linkage from SPEC 0005. The Playwright retaining fixture uses a separate Nest testing module, synthetic accounts, in-memory mail capture and the existing verify-only Atlas guards. It never serves fixture controls as application routes. [Phase 6 verification](../docs/verification/spec-0004-phase-6-readiness.md)
+
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
 </p>

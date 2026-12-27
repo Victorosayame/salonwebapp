@@ -1,36 +1,9 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Salon web application
 
-## Getting Started
+The Next.js staff sign-in experience uses the NestJS API for session, business and role authority. The staff routes cover email verification and invitation acceptance, TOTP enrolment and sign-in, password and authenticator recovery, and account security. Customer-only sign-in follows the existing API denial. Authoritative staff-profile linkage belongs to SPEC 0005.
 
-First, run the development server:
+For local work, run the API and start the web workspace from the repository root with `npm.cmd run dev:frontend`. Set `NEXT_PUBLIC_AUTH_API_ORIGIN` to the API origin with no path or trailing slash. The development default is `http://localhost:4000`. Set the API's `FRONTEND_ORIGIN` to the exact web origin. Production builds require the configured same-site HTTPS API origin. This public variable is inlined at build time and contains no secret.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Protected pages resolve the account from `/auth/me` before rendering account information. The browser uses credentialed requests and keeps CSRF and one-time proofs in memory. The shell does not poll the API for session activity. Mail links are handled on their canonical frontend paths and submit proofs only after user interaction.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Phase 6 uses the approved, test-only `@playwright/test` package and the installed Microsoft Edge channel. The suite disables traces, video and screenshots for auth flows. Build against the loopback fixture origin before running the default suite. The retaining browser tests also require the exact authorized Atlas database and the explicit `P6_REAL_BROWSER=1` opt-in. The checklist records the commands and the separate trusted HTTPS and release requirements. [Phase 6 verification](../docs/verification/spec-0004-phase-6-readiness.md) · [Implementation report](../docs/verification/spec-0004-phase-6-implementation.md)

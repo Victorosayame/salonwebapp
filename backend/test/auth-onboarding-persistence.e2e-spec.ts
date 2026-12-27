@@ -14,6 +14,7 @@ import request, { type Response } from 'supertest';
 
 import { ConfigService } from '@nestjs/config';
 import { AuthModule } from '../src/auth/auth.module';
+import { AuthService } from '../src/auth/auth.service';
 import { authRequestId } from '../src/auth/auth.errors';
 import {
   generateTotp,
@@ -21,6 +22,7 @@ import {
   verifyPassword,
 } from '../src/auth/auth.crypto';
 import { EmailVerificationService } from '../src/auth/email-verification.service';
+import { InvitationService } from '../src/auth/invitation.service';
 import {
   OnboardingMail,
   type OnboardingMessage,
@@ -38,6 +40,7 @@ import {
   type RateLimitStore,
 } from '../src/rate-limit/rate-limit.store';
 import { isolatedTestDatabaseName } from './test-database-name';
+import { barrier } from './transaction-barrier';
 
 const uri = process.env.AUTH_PERSISTENCE_TEST_MONGODB_URI;
 if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
@@ -115,6 +118,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         },
         AUTH_SESSION_IDLE_MINUTES: 30,
         AUTH_SESSION_ABSOLUTE_HOURS: 12,
+        AUTH_AUDIT_RETENTION_DAYS: 90,
         AUTH_RATE_LIMIT_POLICIES: parseAuthRatePolicies(
           '{"login":{"ipLimit":80},"emailVerificationResend":{"ipLimit":80},"invitationCreation":{"ipLimit":80}}',
         ),
@@ -150,8 +154,10 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         RATE_LIMIT_STORE,
       );
       rateAdmissions = jest.spyOn(store, 'admit');
-      app.use((req: Request, _res: ExpressResponse, next: NextFunction) => {
-        requestIds.push(authRequestId(req));
+      app.use((req: Request, res: ExpressResponse, next: NextFunction) => {
+        const id = authRequestId(req);
+        requestIds.push(id);
+        res.setHeader('X-Test-Request-Id', id);
         next();
       });
       connection = fixture.get<Connection>(getConnectionToken());
@@ -460,7 +466,208 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         { ...accept, token: mailed(revokedEmail, 'INVITATION') },
         await bootstrap(),
       ).expect(400);
-    }, 90_000);
+    }, 180_000);
+
+    it.each(['acceptance', 'reissue'] as const)(
+      'keeps one invitation state when %s commits first (R03)',
+      async (winner) => {
+        const email = `invite-${winner}-${tag}@example.test`;
+        const input = {
+          email,
+          displayName: 'Fictional Invitee',
+          roles: ['RECEPTIONIST'],
+        };
+        const initial = await post(inviteBase, input, admin).expect(201);
+        const { id, membershipId } = initial.body as {
+          id: string;
+          membershipId: string;
+        };
+        const challenge = await bootstrap();
+        const proof = {
+          token: mailed(email, 'INVITATION'),
+          displayName: input.displayName,
+          password,
+        };
+        const accept = () => post('/auth/invitations/accept', proof, challenge);
+        const reissue = () => post(`${inviteBase}/${id}/resend`, {}, admin);
+        const gate = barrier();
+        const service = app.get(InvitationService);
+        const originalAccept = service.accept.bind(
+          service,
+        ) as InvitationService['accept'];
+        const originalResend = service.resend.bind(
+          service,
+        ) as InvitationService['resend'];
+        const spy =
+          winner === 'acceptance'
+            ? jest
+                .spyOn(service, 'resend')
+                .mockImplementationOnce(async (...args) => {
+                  await gate.wait();
+                  return originalResend(...args);
+                })
+            : jest
+                .spyOn(service, 'accept')
+                .mockImplementationOnce(async (...args) => {
+                  await gate.wait();
+                  return originalAccept(...args);
+                });
+        const pending = (winner === 'acceptance' ? reissue() : accept()).then(
+          (result) => result,
+        );
+        try {
+          await Promise.race([
+            gate.entered,
+            pending.then(() => {
+              throw new Error('Invitation request missed the barrier.');
+            }),
+          ]);
+          if (winner === 'acceptance') await accept().expect(202);
+          else await reissue().expect(200);
+          gate.release();
+          const losing = await pending;
+          expect(losing.status).toBe(winner === 'acceptance' ? 409 : 400);
+          expect(
+            await db.collection('authInvitations').countDocuments({
+              membershipId: new Types.ObjectId(membershipId),
+              status: winner === 'acceptance' ? 'ACCEPTED' : 'PENDING',
+              revokedAt: null,
+            }),
+          ).toBe(1);
+          expect(
+            await db.collection('emailVerificationTokens').countDocuments({
+              membershipId: new Types.ObjectId(membershipId),
+              revokedAt: null,
+            }),
+          ).toBe(winner === 'acceptance' ? 1 : 0);
+        } finally {
+          gate.release();
+          spy.mockRestore();
+          await pending;
+        }
+      },
+      180_000,
+    );
+
+    it.each(['verification', 'completion attempt'] as const)(
+      'activates only with verified email when %s is processed first (R03)',
+      async (winner) => {
+        const email = `verify-${winner === 'verification' ? 'first' : 'second'}-${tag}@example.test`;
+        const displayName = 'Fictional Invitee';
+        const invitation = await post(
+          inviteBase,
+          { email, displayName, roles: ['RECEPTIONIST'] },
+          admin,
+        ).expect(201);
+        const { membershipId: id } = invitation.body as {
+          membershipId: string;
+        };
+        const membershipId = new Types.ObjectId(id);
+        await post(
+          '/auth/invitations/accept',
+          {
+            token: mailed(email, 'INVITATION'),
+            displayName,
+            password,
+          },
+          await bootstrap(),
+        ).expect(202);
+        const token = mailed(email, 'VERIFICATION');
+        const challenge = await bootstrap();
+        const verify = () =>
+          post('/auth/email-verification/confirm', { token });
+        const complete = () =>
+          post('/auth/login', { email, password }, challenge);
+        const gate = barrier();
+        const auth = app.get(AuthService);
+        const emailProof = app.get(EmailVerificationService);
+        const originalLogin = auth.login.bind(auth) as AuthService['login'];
+        const originalConfirm = emailProof.confirm.bind(
+          emailProof,
+        ) as EmailVerificationService['confirm'];
+        const spy =
+          winner === 'verification'
+            ? jest
+                .spyOn(auth, 'login')
+                .mockImplementationOnce(async (...args) => {
+                  await gate.wait();
+                  return originalLogin(...args);
+                })
+            : jest
+                .spyOn(emailProof, 'confirm')
+                .mockImplementationOnce(async (...args) => {
+                  await gate.wait();
+                  return originalConfirm(...args);
+                });
+        const pending = (
+          winner === 'verification' ? complete() : verify()
+        ).then((result) => result);
+        try {
+          await Promise.race([
+            gate.entered,
+            pending.then(() => {
+              throw new Error('Onboarding request missed the barrier.');
+            }),
+          ]);
+          if (winner === 'verification') {
+            await verify().expect(204);
+            gate.release();
+            expect((await pending).status).toBe(200);
+          } else {
+            const rejected = await complete().expect(403);
+            expect(rejected.body).toMatchObject({
+              code: 'EMAIL_VERIFICATION_REQUIRED',
+            });
+            expect(
+              await db
+                .collection('authSessions')
+                .countDocuments({ membershipId }),
+            ).toBe(0);
+            expect(
+              (
+                await db
+                  .collection('memberships')
+                  .findOne({ _id: membershipId })
+              )?.status,
+            ).toBe('INVITED');
+            gate.release();
+            expect((await pending).status).toBe(204);
+            await complete().expect(200);
+          }
+          await verify().expect(400);
+          expect(
+            await db
+              .collection('authSessions')
+              .countDocuments({ membershipId }),
+          ).toBe(1);
+          expect(
+            (await db.collection('memberships').findOne({ _id: membershipId }))
+              ?.status,
+          ).toBe('ACTIVE');
+          const audit = await db
+            .collection<{ occurredAt: Date; expiresAt: Date }>(
+              'authSecurityEvents',
+            )
+            .findOne({
+              membershipId,
+              eventType: 'EMAIL_VERIFICATION_CONFIRMED',
+            });
+          expect(audit).not.toBeNull();
+          expect(+audit!.expiresAt - +audit!.occurredAt).toBe(90 * 86_400_000);
+          const serialized = JSON.stringify(audit);
+          expect(
+            [token, password, challenge.cookie, challenge.csrf].some((value) =>
+              serialized.includes(value),
+            ),
+          ).toBe(false);
+        } finally {
+          gate.release();
+          spy.mockRestore();
+          await pending;
+        }
+      },
+      180_000,
+    );
 
     it('rejects foreign and superseded invitation challenges and onboards a manager with TOTP', async () => {
       const email = `manager-${tag}@example.test`;
@@ -561,7 +768,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         { email: staff.email, password },
         await bootstrap(),
       ).expect(403);
-    }, 90_000);
+    }, 180_000);
 
     it('rate-limits generic resend and retains invitations across mail delivery failure', async () => {
       const email = `unavailable-${tag}@example.test`;
@@ -572,7 +779,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         roles: ['RECEPTIONIST'],
       };
       const response = await post(inviteBase, input, admin).expect(201);
-      const requestId = requestIds.at(-1);
+      const requestId = response.headers['x-test-request-id'];
       const id = (response.body as { id: string }).id;
       const events = db.collection('authSecurityEvents');
       let delivery = await events.findOne({

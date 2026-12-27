@@ -1,13 +1,22 @@
 # SPEC 0004: Authentication and Authorisation
 
 **Date:** 2026-12-05
-**Status:** In Progress
+**Development status:** Complete
 
-Phase 1 foundation and indexes were verified on the authorized disposable target `salon_test_002` on 2026-12-06. The transaction probe, 39 named indexes, both migration checksums, replay, and live rate-limit checks passed. The overall specification remains in progress. See the [Phase 1 verification report](../verification/spec-0004-phase-1.md).
+**Production release readiness:** Open
+
+Phase 1 foundation and indexes were verified on the authorized retaining target `salon_test_002` on 2026-12-06. The transaction probe, 39 named indexes, both migration checksums, replay, and live rate-limit checks passed. [Phase 1 verification report](../verification/spec-0004-phase-1.md)
 
 Phase 2 adds sign-in for existing verified identities, pre-authentication and existing-factor challenges, session lookups and logout. Verification evidence is tracked in the [Phase 2 report](../verification/spec-0004-phase-2.md).
 
 Phase 3 covers owner provisioning and invitation onboarding under the [approved specification](0004-phase-3-owner-and-invitations.md). The [readiness checklist](../verification/spec-0004-phase-3-readiness.md) records the verification plan, and the [implementation report](../verification/spec-0004-phase-3-implementation.md) records executed checks and release dependencies. Password establishment uses local input validation and Argon2id.
+
+The [Phase 4 password recovery and change specification](0004-phase-4-password-recovery-and-changes.md) was accepted on 2026-12-07. The [verification plan](../verification/spec-0004-phase-4-readiness.md) tracks the expected evidence.
+
+The [approved Phase 5 specification](0004-phase-5-authenticator-and-sessions.md) governs authenticator recovery, global active-factor enforcement and session administration. See the [verification checklist](../verification/spec-0004-phase-5-readiness.md) and [implementation evidence](../verification/spec-0004-phase-5-implementation.md).
+
+Phase 6 covers frontend integration and local verification. The final development review records acceptance evidence and the dependencies for SPEC 0005. Trusted HTTPS browser verification, live Resend delivery, production retention approval, and the coordinated deployment and rollback rehearsal remain production release gates. [Phase 6 specification](0004-phase-6-final-authentication-acceptance.md) · [Final development acceptance](../verification/spec-0004-final-acceptance.md) · [Release gate tracker](../verification/spec-0004-phase-6-readiness.md#production-release-gates)
+
 **Architecture decision:** Accepted
 **Depends on:** SPEC 0002 and SPEC 0003
 
@@ -19,11 +28,11 @@ Architecture review is complete. The build plan and verification criteria govern
 
 ## Context
 
-The current repository implements global users, business scoped memberships, tenant safe repository methods, append only membership history, and last owner protection. It does not implement login, sessions, invitations, recovery, TOTP, CSRF, or authentication audit events.
+The repository implements global users, scoped memberships, membership history and last owner protection. Phases 1 through 3 add login, opaque sessions, CSRF, existing factor verification, initial TOTP enrolment and recovery code issuance, security events, owner provisioning, and invitation onboarding. Phases 4 and 5 implement password recovery and change, factor replacement, and session administration in the API. The browser integration is proposed in Phase 6.
 
 SPEC 0003 owns user and membership persistence. This specification extends those contracts without replacement collections. Protected requests resolve business scope from a live active membership. A body, query value, route value, or arbitrary header never selects authorization scope.
 
-Email delivery is required for invitations, verification, password reset, and security notices. No provider is approved. Implementation must use an internal delivery interface and a fake in automated tests. Production remains blocked until a transactional email provider is approved and configured.
+Email delivery is required for invitations, verification, password reset and security notices. Resend is approved as the production provider through the internal mail port. Automated tests use a fake. Production requires sender configuration and delivery verification.
 
 ## Scope
 
@@ -149,7 +158,7 @@ Controllers stay thin. Services own state changes. Guards construct immutable tr
 4. After password success, load the server configured business and matching membership.
 5. Inactive or unverified states are disclosed only after password proof. Other attempts receive generic failure. An invited membership qualifies only for the onboarding path below.
 6. `OWNER`, `MANAGER`, or `STAFF` creates a five minute second factor or enrolment challenge. No session exists yet.
-7. A role outside the mandatory set may receive a session after password proof. `RECEPTIONIST` is not mandatory under the approved policy.
+7. An eligible role outside the mandatory set may receive a session after password proof when the identity has no globally active TOTP factor. `RECEPTIONIST` does not mandate enrollment. A globally active factor still requires TOTP for that membership.
 8. Successful TOTP verification consumes the challenge and creates a new session. Recovery code verification exchanges the login challenge for a restricted replacement challenge. Clear the challenge cookie when issuing a full session.
 9. Update `lastLoginAt`, record the event, set the cookie, and return the CSRF token. Never return the session verifier.
 
@@ -184,8 +193,8 @@ Controllers stay thin. Services own state changes. Guards construct immutable tr
 
 1. Forgot password always returns the same `202` message.
 2. Only an active user with verified email receives a message. Absent accounts follow comparable work.
-3. Reset tokens are random, hashed, single use, and valid for 30 minutes. Replace the active token for the global user using the issuance transaction below.
-4. Reset validates the token and policy, writes a new Argon2id hash, consumes all reset tokens, and revokes every session and challenge in one transaction.
+3. Reset tokens are random, hashed, single use and valid for 30 minutes. Bind each issued token to the global user and both verified email snapshots. Opening a link and explicitly verifying proof leave the token unchanged. Replace the active proof through the issuance transaction below.
+4. Reset validates proof and policy, writes a new Argon2id hash, consumes the presented token, revokes outstanding reset tokens, and revokes every session and incomplete password proven challenge across businesses in one transaction.
 5. Send a password changed notice. The user logs in again and completes TOTP.
 6. Password reset never removes or bypasses TOTP.
 7. A signed-in user can change their own password by submitting the current password and new password with the current session and CSRF token. Require a fresh TOTP code in the same request if the user has an active factor or the current membership requires TOTP. Apply the existing TOTP replay rule. Check the new password against the password policy and reject reuse of the current password.
@@ -277,7 +286,7 @@ Keep unique `{ businessId, userId }`, business status and roles lookup, and part
 
 ### Token issuance and reissue
 
-Persist `usedAt: null` and `revokedAt: null` on new verification and reset records. The unique partial indexes below treat rows with both values null as occupying the active slot, even after their expiry time. In the issuance transaction, replace the selector, verifier hash, and expiry on the active row or insert if the slot is empty. This invalidates the previous credential without removing and reinserting the same unique key. Consumption must match the presented selector and verifier as well as the current active dates so it cannot consume a replacement. When concurrent inserts contend on the same slot, an attempt that loses to a duplicate key rolls back and sends no email. Public resend and reset requests retain their generic `202` responses. Transaction retries follow SPEC 0002.
+Persist `usedAt: null` and `revokedAt: null` on new verification and reset records. The unique partial indexes below treat rows with both values null as occupying the active slot, even after their expiry time. In the issuance transaction, replace the selector, verifier hash, and expiry on the active row or insert if the slot is empty. This invalidates the previous credential without removing and reinserting the same unique key. Consumption must match the presented selector and verifier as well as the current active dates so it cannot consume a replacement. When concurrent inserts contend on the same slot, an attempt that loses to a duplicate key rolls back and sends no email. Public verification resend and forgot password requests retain their generic `202` responses. Transaction retries follow SPEC 0002.
 
 For invitations, the pending unique index owns the slot for `(businessId, membershipId)`. In one transaction retire the prior invitation where present, invalidate its unused email proofs and outstanding onboarding challenges, and issue a new invitation ID and credential. Failure rolls back the replacement. Unexpired pending invitations use the resend route. An accepted invitation remains eligible for onboarding until its deadline. An expired, incomplete acceptance can be followed by a new pending invitation for the same invited membership. Send email only after issuance commits.
 
@@ -287,13 +296,15 @@ For invitations, the pending unique index owns the slot for `(businessId, member
 |---|---|---|
 | `authSessions` | Required ObjectIds `businessId`, `membershipId`, `userId`; required strings `selector`; selected out 32 byte binary `verifierHash`; enum array `authenticationMethods`; nullable Dates `mfaVerifiedAt`, `reauthenticatedAt`, `revokedAt`; required Dates `lastSeenAt`, `idleExpiresAt`, `absoluteExpiresAt`; nullable string reason and ObjectId replacement; timestamps and integer version. References one user, membership, and business. | Unique `{ selector: 1 }`; `{ businessId: 1, userId: 1, revokedAt: 1, absoluteExpiresAt: 1 }`; `{ businessId: 1, membershipId: 1, revokedAt: 1 }`; TTL `{ absoluteExpiresAt: 1 }` with zero seconds. Reads also enforce idle expiry. |
 | `emailVerificationTokens` | Required ObjectId `userId`; required ObjectIds `businessId`, `membershipId`, `invitationId` for invitation verification; required string selector, normalized email snapshot and purpose enum; selected out 32 byte verifier hash; required Date `expiresAt`; nullable Dates `usedAt`, `revokedAt`; timestamps and version. All invitation references must agree with the user and email snapshot. | Unique selector; partial unique `auth_verify_invitation_active_unique` on `{ businessId: 1, invitationId: 1 }` where `purpose` equals `INVITATION_ACCEPTANCE` and `usedAt` and `revokedAt` equal null; TTL on `expiresAt`. |
-| `passwordResetTokens` | Required ObjectId `userId`; required string selector; selected out 32 byte verifier hash; required Date `expiresAt`; nullable Dates `usedAt`, `revokedAt`; timestamps and version. References one user. | Unique selector; partial unique `auth_reset_user_active_unique` on `{ userId: 1 }` where `usedAt` and `revokedAt` equal null; TTL on `expiresAt`, set to 30 minutes. |
+| `passwordResetTokens` | Required ObjectId `userId`; required string selector; selected out 32 byte verifier hash; required Date `expiresAt`; nullable Dates `usedAt`, `revokedAt`; timestamps and version. References one user. | Unique selector; partial unique `auth_reset_user_active_unique` on `{ userId: 1 }` where `usedAt` and `revokedAt` equal null. The service sets `expiresAt` to 30 minutes after issuance. TTL uses `expireAfterSeconds: 0`. |
 | `authInvitations` | Required ObjectIds `businessId`, `membershipId`, `userId`, `invitedByUserId`; required email and display strings; unique role enum array; string selector; selected out verifier hash; status enum; required expiry Date; nullable accepted and revoked Dates plus revoker ObjectId; timestamps and version. References one business membership and its user. | Unique `{ businessId: 1, selector: 1 }`; partial unique `{ businessId: 1, membershipId: 1 }` where status is `PENDING`; `{ businessId: 1, emailNormalizedSnapshot: 1, status: 1 }`; TTL on seven day `expiresAt`. |
 | `totpCredentials` | Required ObjectId `userId`; status enum; selected out binary ciphertext, IV and authentication tag; required key id string; fixed algorithm string `SHA1`, integer digits `6`, integer period `30`; nullable integer `lastAcceptedStep`; integer failure count; nullable Date block time and lifecycle Dates; nullable replacement ObjectId; timestamps and version. References one user. | Separate partial unique `{ userId: 1 }` indexes for `PENDING` and `ACTIVE`; `{ userId: 1, createdAt: -1 }`. No TTL. Revoked records retain security history. |
 | `totpRecoveryCodes` | Required ObjectIds `userId`, `totpCredentialId`, `setId`; selected out Argon2id string `codeHash`; status enum; nullable used and revoked Dates; timestamps and version. References one user and TOTP credential. | `{ userId: 1, setId: 1, status: 1 }`; `{ totpCredentialId: 1, status: 1 }`. No plaintext or hash lookup index and no TTL. At most ten active records per set by service invariant. |
 | `authChallenges` | Nullable ObjectIds `businessId`, `membershipId`, `userId` before password proof and required after proof; required type enum and selector string; selected out verifier hash; nullable password proof Date; integer attempt and maximum counts; required expiry Date; nullable consumed and revoked Dates; timestamps and version. | Unique selector; `{ userId: 1, type: 1, consumedAt: 1, revokedAt: 1 }`; TTL on five minute `expiresAt`. |
 | `authRateLimits` | Required 32 byte HMAC `keyHash`, registered policy and bucket identifier `purpose`, Date `windowStartedAt`, Date `expiresAt`, nonnegative integer `count`, timestamps and schema version. No raw IP address, email, user agent, cookie, or credential. | Unique `auth_rate_limit_window_unique` on `{ purpose: 1, keyHash: 1, windowStartedAt: 1 }`. TTL `auth_rate_limit_expiry_ttl` on `{ expiresAt: 1 }` with `expireAfterSeconds: 0`. |
-| `authSecurityEvents` | Nullable ObjectIds for business, membership, actor user, target user, and session; required controlled strings for event, outcome, reason and severity; request id string; nullable 32 byte IP and user agent HMAC values; required occurrence and expiry Dates; optional allowlisted scalar metadata; integer version. References context records without granting access. | `{ businessId: 1, occurredAt: -1 }`; `{ targetUserId: 1, occurredAt: -1 }`; `{ eventType: 1, occurredAt: -1 }`; TTL at 180 day `expiresAt`. No update path and no application delete path. |
+| `authSecurityEvents` | Nullable ObjectIds for business, membership, actor user, target user, and session; required controlled strings for event, outcome, reason and severity; request id string; nullable 32 byte IP and user agent HMAC values; required occurrence and expiry Dates; optional allowlisted scalar metadata; integer version. References context records without granting access. | `{ businessId: 1, occurredAt: -1 }`; `{ targetUserId: 1, occurredAt: -1 }`; `{ eventType: 1, occurredAt: -1 }`; TTL on `expiresAt`. No update path and no application delete path. |
+
+New security events calculate expiry from `AUTH_AUDIT_RETENTION_DAYS`. The initial development default is 180 days.
 
 Invitation role snapshots cannot contain `OWNER` or `CUSTOMER`. TOTP encryption keys never enter MongoDB. Recovery hashes have independent salts. App code never updates or deletes security events; TTL retention is the normal deletion path.
 
@@ -361,6 +372,7 @@ Full authentication returns `200 { user, currentMembership, session, csrfToken }
 | `POST /auth/email-verification/resend` | `{ email }` | Generic `202` | `429` |
 | `POST /auth/email-verification/confirm` | `{ token }` | `204` | `400 INVALID_OR_EXPIRED_TOKEN`, `429` |
 | `POST /auth/forgot-password` | `{ email }` | Generic `202` | `429` |
+| `POST /auth/reset-password/verify` | `{ token }` | `204`, proof unchanged | `400 INVALID_OR_EXPIRED_TOKEN`, `429` |
 | `POST /auth/reset-password` | `{ token, newPassword }` | `204` | `400 INVALID_OR_EXPIRED_TOKEN`, `422 PASSWORD_POLICY_FAILED`, `429` |
 | `POST /auth/change-password` | `{ currentPassword, newPassword, code? }`, full session and CSRF. Require `code` as described above. | `204`, clears session and challenge cookies | `401 AUTHENTICATION_REQUIRED` for an invalid session; `401 REAUTHENTICATION_FAILED` for invalid proof; `403 CSRF_INVALID`; `422 PASSWORD_POLICY_FAILED` for policy or reuse; `429 AUTH_RATE_LIMITED` |
 
@@ -505,7 +517,7 @@ On rejection, return `429 AUTH_RATE_LIMITED` with `Retry-After` equal to the cei
 | `TRUSTED_PROXY_CIDRS` | Optional validated list of trusted ingress addresses or CIDRs. Empty means use the direct socket peer. |
 | `AUTH_AUDIT_HMAC_KEY` | Separate audit metadata hashes |
 | `AUTH_PUBLIC_FRONTEND_URL` | Allowlisted email link base |
-| `AUTH_EMAIL_FROM` | Sender after provider approval |
+| `AUTH_EMAIL_FROM` | Verified sender for the production mail adapter |
 
 Validate secrets at startup, redact them from logs, and put placeholders only in `.env.example`.
 
@@ -592,7 +604,7 @@ No project delivery approach is recorded. Implementation should use end to end t
 ## Dependencies and unresolved decisions
 
 1. The six backend dependencies and Phase 1 implementation were approved.
-2. Email provider, sender domain, retry policy, and credentials are unresolved. Tests use a fake. Production is blocked.
+2. Resend is approved through the auth mail port. Sender domain, credentials and live delivery verification are production dependencies. Tests use a fake.
 3. Emergency recovery after loss of password access, TOTP, and all codes needs an approved identity proof and operator process. No bypass may be invented.
 4. Approved mandatory TOTP roles are `OWNER`, `MANAGER`, and `STAFF`. `RECEPTIONIST` stays password only unless a later decision expands policy.
 5. Customer registration, lifetime, and TOTP policy are outside scope.

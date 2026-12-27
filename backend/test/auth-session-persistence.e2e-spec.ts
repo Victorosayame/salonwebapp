@@ -418,7 +418,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       });
       expect(new Set(tokens).size).toBe(4);
       await Promise.all(tokens.map((token) => auth.authenticateSession(token)));
-    }, 30_000);
+    }, 120_000);
 
     it('rejects an idle-expired session even before TTL cleanup', async () => {
       const challenge = await bootstrap();

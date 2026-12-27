@@ -130,6 +130,10 @@ Indexes:
 
 Active roles grant the union of their permissions. An inactive membership grants none. An active membership containing `STAFF` must link to one active staff profile in the same business.
 
+### Phase 4 password persistence design
+
+Use the existing global `passwordResetTokens` collection with `auth_reset_selector_unique`, `auth_reset_user_active_unique` and `auth_reset_expiry_ttl`. The proposed email proof binding adds fields to new reset documents only. The service enforces expiry even while TTL cleanup is pending. Password mutations use the existing user write lock and session and challenge indexes for account wide revocation. The baseline remains 39 named indexes and two migration records. See the [Phase 4 data model and rollout plan](../specs/0004-phase-4-password-recovery-and-changes.md#database-and-rollout-plan).
+
 ## Services
 
 `services` stores the live catalogue. Appointments store snapshots and never depend on current service values for historical totals.
@@ -418,6 +422,8 @@ All persisted amounts use integer kobo. Percentages use integer basis points, wh
 SPEC 0004 Phase 1 registers nine authentication collections in migration `0002-auth-indexes`. The core manifest and checksum remain owned by `0001-core-indexes`. The `authRateLimits` collection uses a unique index on policy purpose, HMAC subject hash and window start, plus a TTL index on `expiresAt`. The limiter enforces expiry independently of TTL deletion.
 
 Phase 3 adds the nullable `authChallenges.onboardingInvitationId` reference without a backfill. Older rows and non-invitation challenges keep their existing behavior. Invitation replacement preserves the membership ID and claims the pending slot with a fresh invitation ID. The membership uniqueness index and transaction boundaries protect activation, authorization history and first-session issuance. The retaining tests verify both existing migration records and all 39 named indexes before and after the run.
+
+Phase 5 reuses the existing session, challenge, TOTP credential, recovery code and security event collections. New second-factor challenges carry `proofTotpCredentialId`. Active factors carry an optional `recentFailureTimes` array of at most ten UTC dates. Older in-flight second-factor challenges restart sign-in. Legacy TOTP rows need no backfill. Session inventory uses existing business-scoped indexes and bounded timestamp and ID pagination. Authenticator replacement uses the existing partial unique pending and active factor indexes. Both migration files and their 39 verified index definitions remain the baseline. See the [Phase 5 persistence and rollout rules](../specs/0004-phase-5-authenticator-and-sessions.md#persistence-audit-and-delivery).
 
 Development may create indexes through explicit setup commands. Production uses `autoIndex: false`. Each schema change must include an idempotent migration or index step, an expected index list, and a rollback note.
 

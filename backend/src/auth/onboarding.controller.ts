@@ -198,13 +198,25 @@ export class OnboardingController {
   @CsrfProtected('challenge')
   @UseGuards(CsrfGuard)
   async enrol(
+    @Body() body: unknown,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
     const token = this.challenge(request);
     await this.limiter.enforce('totpEnrolment', request, response, () =>
-      this.auth.totpRateLimitSubject(token, 'TOTP_ENROLMENT'),
+      this.auth.totpRateLimitSubject(token, 'ENROLMENT'),
     );
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      Object.keys(body).length
+    )
+      throw authError(
+        400,
+        'INVALID_AUTH_INPUT',
+        'Invalid authentication input.',
+      );
     return this.auth.beginTotpEnrolment(token);
   }
 
@@ -219,8 +231,8 @@ export class OnboardingController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const token = this.challenge(request);
-    await this.limiter.enforce('totpVerification', request, response, () =>
-      this.auth.totpRateLimitSubject(token, 'TOTP_ENROLMENT'),
+    await this.limiter.enforce('totpEnrolment', request, response, () =>
+      this.auth.totpRateLimitSubject(token, 'ENROLMENT'),
     );
     const result = await this.auth.confirmTotpEnrolment(
       body.code,

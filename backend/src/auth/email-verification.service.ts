@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { authAuditExpiry, DAY_MS } from './audit-retention';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type {
   ClientSession,
@@ -37,7 +38,6 @@ export type VerificationToken = InferSchemaType<
   typeof EmailVerificationTokenSchema
 >;
 type SecurityEvent = InferSchemaType<typeof AuthSecurityEventSchema>;
-const day = 86_400_000;
 
 export const invalidProof = () =>
   authError(
@@ -98,7 +98,10 @@ export class EmailVerificationService {
       verifierHash: issued.verifierHash,
       emailNormalizedSnapshot: email,
       expiresAt: new Date(
-        Math.min(Date.now() + day, invitation?.expiresAt.getTime() ?? Infinity),
+        Math.min(
+          Date.now() + DAY_MS,
+          invitation?.expiresAt.getTime() ?? Infinity,
+        ),
       ),
     };
     const replaced = await this.tokens.updateOne(
@@ -306,7 +309,10 @@ export class EmailVerificationService {
           membershipId: scope.membershipId,
           targetUserId: scope.userId,
           occurredAt: now,
-          expiresAt: new Date(now.getTime() + 180 * day),
+          expiresAt: authAuditExpiry(
+            now,
+            this.config.get<number>('AUTH_AUDIT_RETENTION_DAYS'),
+          ),
         },
       ],
       { session },
@@ -333,7 +339,10 @@ export class EmailVerificationService {
         severity: 'WARN',
         requestId,
         occurredAt: now,
-        expiresAt: new Date(now.getTime() + 180 * day),
+        expiresAt: authAuditExpiry(
+          now,
+          this.config.get<number>('AUTH_AUDIT_RETENTION_DAYS'),
+        ),
       })
       .catch(() => undefined);
   }
@@ -344,15 +353,21 @@ export class EmailVerificationService {
   ) {
     let delivered = false;
     try {
-      const url = new URL(this.config.getOrThrow<string>('FRONTEND_ORIGIN'));
+      const url = new URL(
+        this.config.get<string>('AUTH_PUBLIC_FRONTEND_URL') ??
+          this.config.getOrThrow<string>('FRONTEND_ORIGIN'),
+      );
       url.pathname =
         message.kind === 'INVITATION' ? '/invitations/accept' : '/verify-email';
       url.hash = new URLSearchParams({ token: message.token }).toString();
-      await this.mail.send({
-        kind: message.kind,
-        email: message.email,
-        link: url.toString(),
-      });
+      await this.mail.send(
+        {
+          kind: message.kind,
+          email: message.email,
+          link: url.toString(),
+        },
+        `onboarding-${message.kind}-${requestId}`,
+      );
       delivered = true;
     } catch {
       // The committed token remains valid and can be replaced by resend.
@@ -366,7 +381,10 @@ export class EmailVerificationService {
         severity: delivered ? 'INFO' : 'WARN',
         requestId,
         occurredAt: now,
-        expiresAt: new Date(now.getTime() + 180 * day),
+        expiresAt: authAuditExpiry(
+          now,
+          this.config.get<number>('AUTH_AUDIT_RETENTION_DAYS'),
+        ),
       })
       .catch(() => undefined);
   }
