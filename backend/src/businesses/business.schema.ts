@@ -108,6 +108,15 @@ const BusinessBrandingSchema = SchemaFactory.createForClass(BusinessBranding);
 
 @Schema({ strict: 'throw' })
 export class ServiceCategory {
+  @Prop({ type: String, trim: true, maxlength: 500, default: '' })
+  description!: string;
+
+  @Prop({ type: Date, default: null })
+  deactivatedAt!: Date | null;
+
+  @Prop({ type: Number, default: 1, min: 1, validate: Number.isSafeInteger })
+  version!: number;
+
   @Prop({
     type: MongooseSchema.Types.ObjectId,
     default: () => new Types.ObjectId(),
@@ -257,6 +266,9 @@ export class Business {
 
   @Prop({ required: true, min: 0, validate: Number.isInteger, default: 0 })
   ownerChangeVersion!: number;
+
+  @Prop({ type: Number, default: 0, min: 0, validate: Number.isSafeInteger })
+  catalogueWriteVersion!: number;
 
   @Prop({
     required: true,

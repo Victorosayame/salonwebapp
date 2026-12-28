@@ -59,10 +59,10 @@ Appointment lists sort by `startAt` then `_id`. Payment and notification lists s
 
 | Method | Route | Key input | Key output | Key errors |
 |---|---|---|---|---|
-| `GET` | `/public/availability` | Service ids, local date range up to 31 days, optional staff profile id | Available UTC starts, local labels, timezone | `400 INVALID_DATE_RANGE`, `404`, `422` |
-| `POST` | `/public/appointment-holds` | `Idempotency-Key`, service ids, staff profile id, start | Reservation id, signed hold token, expiry | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
+| `GET` | `/public/availability` | Service ids, local date range up to 31 days, and either a staff profile id or `ANY` | Available UTC starts, local labels, timezone, and the actual eligible staff profile id | `400 INVALID_DATE_RANGE`, `404`, `422` |
+| `POST` | `/public/appointment-holds` | `Idempotency-Key`, service ids, specific staff profile id or `ANY`, start | Actual staff profile id, reservation id, signed hold token, expiry | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
 | `DELETE` | `/public/appointment-holds/:reservationId` | `X-Booking-Hold-Token` | Release acknowledgement | `401 INVALID_HOLD_TOKEN`, `404` |
-| `POST` | `/public/appointments` | `Idempotency-Key`, signed hold token or direct booking data, customer contact | Reference, signed guest token, status, totals, deposit requirement | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
+| `POST` | `/public/appointments` | `Idempotency-Key`, signed hold token or direct booking data with specific staff or `ANY`, customer contact | Actual staff profile id, reference, signed guest token, status, totals, deposit requirement | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
 | `GET` | `/public/appointments/:reference` | `X-Appointment-Access-Token` or authenticated ownership | Limited appointment status | `401 INVALID_APPOINTMENT_TOKEN`, `404` |
 
 Availability is advisory. The create or hold operation owns the conflict decision through the unique slot reservation index.
@@ -177,7 +177,11 @@ The browser uses `GET /auth/csrf?kind=challenge` for challenge actions after rel
 | `GET` | `/admin/memberships` | Manager | List business memberships |
 | `POST` | `/admin/memberships` | Deferred | Legacy attach/invite entry in SPEC 0003. Phase 3 uses `POST /business/memberships/invitations` as the sole invitation entry point. |
 | `PATCH` | `/admin/memberships/:id` | Owner or permitted manager | Change roles or membership status |
+| `GET` | `/admin/service-categories` | Manager | List active and inactive embedded categories |
+| `POST` | `/admin/service-categories` | Manager | Create a category |
+| `PATCH` | `/admin/service-categories/:id` | Manager | Versioned update, deactivate, or reactivate a category |
 | `GET` | `/admin/services` | Manager | List active and inactive services |
+| `GET` | `/admin/services/:id` | Manager | Read one tenant scoped service |
 | `POST` | `/admin/services` | Manager | Create a service |
 | `PATCH` | `/admin/services/:id` | Manager | Update or deactivate a service |
 | `GET` | `/admin/staff` | Manager | List staff profiles |
@@ -201,8 +205,8 @@ Exact role permissions remain server side policy decisions in the owning specifi
 
 | Action | Required input | Success output | Key errors |
 |---|---|---|---|
-| Create hold | `Idempotency-Key`; ordered `serviceIds`; `staffProfileId`; ISO start with offset | `reservationId`; signed hold token; `expiresAt`; occupied interval | `400`, `404`, `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
-| Create appointment | `Idempotency-Key`; customer name and phone; optional email; either direct service, staff, and start input or hold token header | `id`; `reference`; signed guest token for guest; status; service snapshots; totals; deposit requirement | `400`, `401`, `404`, `409`, `422`, `429`, `503` |
+| Create hold | `Idempotency-Key`; ordered `serviceIds`; specific `staffProfileId` or `staffSelection: "ANY"`; ISO start with offset | `reservationId`; signed hold token; `expiresAt`; occupied interval; actual staff profile id | `400`, `404`, `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
+| Create appointment | `Idempotency-Key`; customer name and phone; optional email; either direct service, staff choice, and start input or hold token header | `id`; `reference`; signed guest token for guest; actual staff profile id; status; service snapshots; totals; deposit requirement | `400`, `401`, `404`, `409`, `422`, `429`, `503` |
 | Change status | `If-Match: "appointment-<eventVersion>"`; target status; controlled reason when required | New status; event id; event version; `updatedAt` | `403`, `404`, `409 APPOINTMENT_VERSION_CONFLICT`, `409 INVALID_APPOINTMENT_TRANSITION`, `422` |
 | Reschedule | `If-Match: "appointment-<eventVersion>"`; new staff id or start; controlled override reason when used | Updated interval; staff snapshot; event id; event version | `403`, `404`, `409 BOOKING_SLOT_UNAVAILABLE`, `409 APPOINTMENT_VERSION_CONFLICT`, `422` |
 | Replace schedule | `If-Match`; timezone; weekly rules; breaks; exceptions; effective local date | New version; normalized schedule | `400`, `403`, `404`, `409 SCHEDULE_VERSION_CONFLICT`, `409 SCHEDULE_HAS_FUTURE_APPOINTMENTS`, `422` |
@@ -214,6 +218,8 @@ Exact role permissions remain server side policy decisions in the owning specifi
 Canonical request normalization occurs before idempotency fingerprinting. Strings are trimmed, email is lowercase, phone is E.164, ObjectIds use lowercase hexadecimal, timestamps use UTC ISO form, and service order remains significant.
 
 ## Review endpoints
+
+These endpoints describe the earlier customer to staff draft. SPEC 0007 now owns a two way rating reconciliation. No rating endpoint is implementation ready until public customer to staff visibility, private staff to customer access, duplicate prevention, submission periods, moderation, and aggregation are finalized.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -239,7 +245,8 @@ The browser redirect is never proof of payment. The API marks a gateway payment 
 |---|---|
 | Reference | Random server generated appointment value |
 | Business timezone | Business record, copied to appointment snapshot |
-| Service name, duration, buffer, and price | Current service records, copied during creation |
+| Service name, buffer, and price | Current service records, copied during creation |
+| Service duration | Selected professional's active staff service assignment, copied during creation |
 | Staff display name | Current staff profile, copied during creation |
 | Appointment start and end | Requested start, ordered service durations, and each internal transition as the larger adjacent buffer |
 | Occupied interval | Appointment interval plus the first before buffer and final after buffer |

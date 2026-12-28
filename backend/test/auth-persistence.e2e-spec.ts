@@ -61,7 +61,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
       const db = connection.db!;
       if (db.databaseName !== name)
         throw new Error('The driver selected an unexpected test target.');
-      await deployDatabaseIndexes(db, 'verify', 'auth-retaining-preflight');
+      await deployDatabaseIndexes(
+        db,
+        'verify',
+        'auth-retaining-preflight',
+        'auth-baseline',
+      );
       migrationBaseline = await db
         .collection<MigrationRecord>(migrationCollection)
         .find()
@@ -109,7 +114,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
             .sort({ migrationId: 1 })
             .toArray(),
         ).toEqual(migrationBaseline);
-        await deployDatabaseIndexes(db, 'verify', 'auth-retaining-postflight');
+        await deployDatabaseIndexes(
+          db,
+          'verify',
+          'auth-retaining-postflight',
+          'auth-baseline',
+        );
       } finally {
         await connection.close();
       }
@@ -121,19 +131,30 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri) {
         db,
         'verify',
         'auth-phase-two-test',
+        'auth-baseline',
       );
       expect(first.created).toBe(0);
       const migrations = db.collection<MigrationRecord>(migrationCollection);
       const before = await migrations.find().sort({ migrationId: 1 }).toArray();
-      expect(before.map((record) => record.migrationId)).toEqual([
+      expect(before.slice(0, 2).map((record) => record.migrationId)).toEqual([
         '0001-core-indexes',
         '0002-auth-indexes',
       ]);
       expect(
-        await deployDatabaseIndexes(db, 'verify', 'auth-phase-two-test'),
+        await deployDatabaseIndexes(
+          db,
+          'verify',
+          'auth-phase-two-test',
+          'auth-baseline',
+        ),
       ).toEqual({ created: 0, verified: first.verified });
       expect(
-        await deployDatabaseIndexes(db, 'create', 'auth-phase-two-test'),
+        await deployDatabaseIndexes(
+          db,
+          'create',
+          'auth-phase-two-test',
+          'auth-baseline',
+        ),
       ).toEqual({ created: 0, verified: first.verified });
       expect(
         await migrations.find().sort({ migrationId: 1 }).toArray(),

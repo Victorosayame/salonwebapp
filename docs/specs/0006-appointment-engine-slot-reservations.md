@@ -25,6 +25,7 @@ Implement an appointment lifecycle and database enforced reservation model that 
 8. Immutable service, staff, timezone, price, duration, buffer, and deposit snapshots.
 9. Fixed 15 minute reservation intervals.
 10. Idempotency and transaction retry behavior.
+11. Specific professional selection or deterministic `ANY` eligible professional assignment.
 
 ## Non goals
 
@@ -81,7 +82,7 @@ Implement an appointment lifecycle and database enforced reservation model that 
 | `createdAt` | Date | yes | UTC timestamp |
 | `updatedAt` | Date | yes | UTC timestamp |
 
-Each service snapshot contains `serviceId`, `name`, `priceKobo`, `durationMinutes`, `bufferBeforeMinutes`, `bufferAfterMinutes`, `categoryName`, and sequence. Snapshot values are immutable after creation.
+Each service snapshot contains `serviceId`, `staffServiceAssignmentId`, `name`, `priceKobo`, `durationMinutes`, `bufferBeforeMinutes`, `bufferAfterMinutes`, `categoryName`, and sequence. Duration comes from the selected professional's active assignment. Name, fixed price, buffers, category, and deposit policy come from the service. Snapshot values are immutable after creation.
 
 ### Slot reservation
 
@@ -136,9 +137,9 @@ The appointment interval index supports schedules and search. It does not preven
 ## Validation rules
 
 1. Every business, staff, service, and optional user reference belongs to the same business.
-2. Staff must be active and eligible for every selected service.
+2. Staff must have an active account, active same business `STAFF` membership, active profile, configured schedule, and active assignment for every selected service.
 3. Selected services are ordered and nonempty.
-4. Service durations and buffers align to 15 minutes.
+4. Assignment durations and service buffers align to 15 minutes.
 5. Appointment and occupied boundaries align to 15 minutes.
 6. Appointment time must fall inside the resolved business and staff schedule. The transaction rechecks the expected schedule version and conditionally increments its reservation fence.
 7. Booking notice, horizon, and cancellation rules use the appointment timezone snapshot.
@@ -155,6 +156,15 @@ The appointment interval index supports schedules and search. It does not preven
 For multiple services, resolve each service policy from its override or the business default. The appointment policy is `REQUIRED` when any service is required, `OPTIONAL` when none is required and at least one is optional, and `NONE` otherwise. `depositRequiredKobo` is the sum of required service deposit amounts. Each percentage amount is calculated from that service price.
 
 Optional deposits never block automatic confirmation. Authorized `STAFF` and `WALK_IN` sources may bypass public notice and booking horizon rules only with a controlled override reason. They never bypass business hours, staff schedule, service eligibility, or slot conflict rules.
+
+## Professional selection
+
+1. A request supplies either one specific `staffProfileId` or `staffSelection: "ANY"`, never both.
+2. A specific selection validates only that professional.
+3. `ANY` loads eligible profiles through a stable order of `sortOrder` then profile `_id`, calculates each candidate using that profile's assignment durations, and chooses the first candidate whose full occupied slot set can be acquired.
+4. The selected stable `staffProfileId` is persisted and returned. `ANY` is never stored as a fake ObjectId.
+5. A duplicate slot conflict for one `ANY` candidate may advance to the next eligible candidate within a bounded candidate set. The request returns `409 BOOKING_SLOT_UNAVAILABLE` only after no eligible candidate can acquire the requested time.
+6. The idempotency fingerprint includes the original selection mode. A replay returns the originally assigned professional and never reallocates to another one.
 
 ## Appointment lifecycle
 
@@ -186,7 +196,7 @@ For every 15 minute instant from `occupiedStartAt` inclusive to `occupiedEndAt` 
 
 ## Temporary hold flow
 
-1. Validate catalogue, staff eligibility, schedule, notice, and horizon.
+1. Validate catalogue, the specific or `ANY` staff selection, assignment durations, schedule, notice, and horizon.
 2. Derive every slot key.
 3. Start a transaction.
 4. Recheck the schedule version and conditionally increment its reservation fence.
@@ -201,7 +211,7 @@ Holds last five minutes from the server clock and retries preserve the original 
 For direct creation:
 
 1. Validate all source records outside the transaction for fast feedback.
-2. Start a transaction and read the source records needed for authoritative snapshots.
+2. Start a transaction and read the source records needed for authoritative snapshots, including the selected professional's active assignments.
 3. Recheck the schedule version and conditionally increment its reservation fence.
 4. Delete matching expired holds.
 5. Generate the appointment ObjectId in application memory.
@@ -234,15 +244,15 @@ Payment refund policy is separate. Cancelling an appointment never silently chan
 
 ## Rescheduling transaction
 
-1. Validate actor, policy, source records, new schedule, and service eligibility. Time or staff changes preserve service, price, duration, buffer, deposit, and confirmation snapshots.
-2. Derive old and new slot sets.
+1. Validate actor, policy, source records, new schedule, and service eligibility. A time only change preserves every snapshot. A staff change preserves service identity, fixed price, buffers, deposit, and confirmation snapshots but resolves fresh durations and assignment ids from the target professional.
+2. Derive old and new service timing and slot sets. When staff changes, recompute `endAt`, occupied boundaries, and each duration snapshot from the target assignments.
 3. Start a transaction.
 4. Load the appointment in its expected current state.
 5. Recheck the target schedule version and conditionally increment its reservation fence.
 6. Delete only old slot keys outside the new set.
 7. Insert only new slot keys outside the old set. Keep keys already owned by this appointment and group new slots under the existing reservation id.
 8. Append the old interval and staff to schedule history.
-9. Update current interval and actor metadata. Update only the staff display snapshot when staff changes.
+9. Update current interval and actor metadata. When staff changes, update the staff display snapshot, assignment ids, duration snapshots, and derived interval while retaining the fixed service price snapshots.
 10. Append a stable reschedule event id for later notification integration.
 11. Commit.
 
@@ -256,7 +266,7 @@ Changing selected services is not a reschedule. It requires a separately specifi
 2. Retry commit for an unknown commit result.
 3. Use bounded exponential backoff with a small maximum attempt count.
 4. Reuse the same idempotency key and operation input for every retry.
-5. Hash the canonical create input with SHA 256 using a fixed JSON array order. Include source, actor or guest scope, normalized contact, and either the ordered service ids, staff id and UTC start, or the reservation id and digest of the submitted signed hold token. Authenticate the actor before replay. Check an existing appointment before requiring an unconsumed hold or rereading the catalogue.
+5. Hash the canonical create input with SHA 256 using a fixed JSON array order. Include source, actor or guest scope, normalized contact, and either the ordered service ids, original staff selection mode and value, and UTC start, or the reservation id and digest of the submitted signed hold token. Authenticate the actor before replay. Check an existing appointment before requiring an unconsumed hold or rereading the catalogue.
 6. Return the existing appointment when its scoped key and fingerprint match. Guest grants start at version `1`. Replay may sign the original grant only while its stored version is `1` and it remains unexpired. Revocation increments the version and replay omits the token. Rotation may change the token bytes while preserving the original grant. After a duplicate appointment key or an ambiguous commit, look up the winner before returning an error. If the outcome is still unknown, return `503` and require the same key on retry.
 7. Return `409 IDEMPOTENCY_CONFLICT` when the key exists with different canonical input.
 8. Do not retry validation, authorization, invalid state, or duplicate slot errors.
@@ -266,10 +276,10 @@ Changing selected services is not a reschedule. It requires a separately specifi
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/public/availability` | Return advisory candidate starts |
-| `POST` | `/api/v1/public/appointment-holds` | Use `Idempotency-Key` and return reservation id, signed token, expiry |
+| `GET` | `/api/v1/public/availability` | Return advisory candidate starts for a specific professional or `ANY` eligible professional |
+| `POST` | `/api/v1/public/appointment-holds` | Use `Idempotency-Key`, accept a specific professional or `ANY`, and return the actual selected professional, reservation id, signed token, and expiry |
 | `DELETE` | `/api/v1/public/appointment-holds/:reservationId` | Release using `X-Booking-Hold-Token` |
-| `POST` | `/api/v1/public/appointments` | Use `Idempotency-Key`, optional hold token header, and create appointment |
+| `POST` | `/api/v1/public/appointments` | Use `Idempotency-Key`, optional hold token header, specific professional or `ANY`, and create an appointment with the actual selected profile |
 | `GET` | `/api/v1/public/appointments/:reference` | Use `X-Appointment-Access-Token` or authenticated ownership |
 | `GET` | `/api/v1/admin/appointments` | Paginated business schedule |
 | `GET` | `/api/v1/admin/appointments/:id` | Protected appointment detail |
@@ -311,6 +321,8 @@ Changing selected services is not a reschedule. It requires a separately specifi
 16. **AC-16:** An idempotent replay regenerates the original guest access response without storing plaintext token material.
 17. **AC-17:** Hold conversion rejects any service, staff, time, or occupied slot input that differs from the held intent.
 18. **AC-18:** One public hold idempotency key can identify only one reservation group, even when competing requests target different slots.
+19. **AC-19:** A specific selection uses only that professional, while `ANY` selects one eligible professional deterministically and persists the actual stable profile id.
+20. **AC-20:** Two professionals may contribute different duration snapshots for the same fixed price service, and changing staff during reschedule recomputes durations without changing price snapshots.
 
 ## Testing requirements
 
@@ -333,6 +345,8 @@ Changing selected services is not a reschedule. It requires a separately specifi
 17. Test multiple service timing with adjacent buffers of different sizes.
 18. Test booking against a simultaneous schedule edit and a stale schedule version.
 19. Test simultaneous hold requests that reuse one idempotency key for matching and different slot sets.
+20. Test specific and `ANY` selection, deterministic ordering, bounded fallback after a slot race, and idempotent replay preserving the original professional.
+21. Test two profiles with different assignment durations for one service and a staff changing reschedule that recalculates timing while preserving price.
 
 ## Dependencies
 
@@ -367,7 +381,7 @@ Transactions require a replica set deployment and careful retry handling. They k
 
 1. Appointment payment expiry duration. Pending payment appointments retain their slots until explicitly cancelled while no expiry policy is configured.
 2. Customer initiated cancellation and reschedule policy details.
-3. First available staff assignment rules.
+3. Future weighted, preference based, or load balancing rules beyond the accepted stable `sortOrder` and profile id `ANY` policy.
 4. Canonical guest customer profiles and contact merging.
 5. Variable interval, resource, group, and multi staff appointments.
 

@@ -7,6 +7,7 @@ import { UserSchema } from '../users/user.schema';
 import { MigrationRecordSchema } from './migration-record';
 import { authModels } from '../auth/auth.schemas';
 import { RateLimitSchema } from '../rate-limit/rate-limit.schema';
+import { CatalogueServiceSchema } from '../services/service.schema';
 
 type Database = NonNullable<Connection['db']>;
 type IndexMode = 'create' | 'verify';
@@ -223,4 +224,17 @@ export function authIndexManifest() {
     collection: schema.get('collection'),
     indexes: declaredIndexes(schema),
   }));
+}
+
+export function manageSpec0005Indexes(db: Database, mode: IndexMode) {
+  return manageIndexes(db, mode, [CatalogueServiceSchema]);
+}
+
+export function spec0005IndexManifest() {
+  return [
+    {
+      collection: CatalogueServiceSchema.get('collection'),
+      indexes: declaredIndexes(CatalogueServiceSchema),
+    },
+  ];
 }

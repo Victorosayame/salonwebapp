@@ -208,10 +208,15 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       throw new Error('Wrong connected test target.');
     db = connection.db;
     expect(
-      await deployDatabaseIndexes(db, 'verify', 'phase-5-preflight'),
+      await deployDatabaseIndexes(
+        db,
+        'verify',
+        'phase-5-preflight',
+        'auth-baseline',
+      ),
     ).toEqual({ verified: 39, created: 0 });
     baseline = await ledger();
-    expect(baseline).toEqual([
+    expect((baseline as unknown[]).slice(0, 2)).toEqual([
       expect.objectContaining({
         migrationId: '0001-core-indexes',
         checksum:
@@ -276,7 +281,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         .deleteMany({ _id: { $in: businesses } });
       expect(await ledger()).toEqual(baseline);
       expect(
-        await deployDatabaseIndexes(db, 'verify', 'phase-5-postflight'),
+        await deployDatabaseIndexes(
+          db,
+          'verify',
+          'phase-5-postflight',
+          'auth-baseline',
+        ),
       ).toEqual({ verified: 39, created: 0 });
     } finally {
       await app?.close();

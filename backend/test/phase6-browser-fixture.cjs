@@ -161,6 +161,7 @@ async function createBrowserFixture(webOrigin, apiOrigin) {
             db,
             'verify',
             'phase-6-browser-postflight',
+            'auth-baseline',
           ),
           { verified: 39, created: 0 },
         );
@@ -172,12 +173,19 @@ async function createBrowserFixture(webOrigin, apiOrigin) {
   try {
     assert.equal(db.databaseName, expected);
     assert.deepEqual(
-      await deployDatabaseIndexes(db, 'verify', 'phase-6-browser-preflight'),
+      await deployDatabaseIndexes(
+        db,
+        'verify',
+        'phase-6-browser-preflight',
+        'auth-baseline',
+      ),
       { verified: 39, created: 0 },
     );
     baseline = await ledger();
     assert.deepEqual(
-      baseline.map(({ migrationId, checksum }) => [migrationId, checksum]),
+      baseline
+        .slice(0, 2)
+        .map(({ migrationId, checksum }) => [migrationId, checksum]),
       [
         [
           '0001-core-indexes',

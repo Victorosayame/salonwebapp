@@ -16,9 +16,9 @@
 - [0002 Database foundation](specs/0002-database-foundation.md) — complete and verified.
 - [0003 Core business, users and memberships](specs/0003-core-business-users-memberships.md) — live persistence and public HTTP verified, full specification verification pending.
 - SPEC 0004 authentication and authorisation is development complete. Production release readiness is open. [Specification](specs/0004-authentication-authorisation.md) · [Final acceptance report](verification/spec-0004-final-acceptance.md)
-- [0005 Services, staff and schedules](specs/0005-services-staff-schedules.md) — ready for implementation after its prerequisites.
+- [0005 Services, staff and schedules](specs/0005-services-staff-schedules.md) — Phase 1 catalogue. [Readiness report](verification/spec-0005-readiness.md) · [Phase 1 implementation report](verification/spec-0005-phase-1-implementation.md)
 - [0006 Appointment engine and slot reservations](specs/0006-appointment-engine-slot-reservations.md) — ready for implementation after its prerequisites.
-- [0007 Payments, reviews and notifications](specs/0007-payments-reviews-notifications.md) — ready for implementation after its prerequisites.
+- [0007 Payments, two way ratings and notifications](specs/0007-payments-reviews-notifications.md) — roadmap updated; rating moderation, visibility, submission period and aggregation rules require architecture finalisation before implementation.
 - [0008 Premium public website](specs/0008-premium-public-website.md) — planned, not implementation ready.
 - [0009 Administrative dashboard](specs/0009-administrative-dashboard.md) — planned, not implementation ready.
 - [0010 Testing, hardening and deployment](specs/0010-testing-hardening-deployment.md) — planned, not implementation ready.

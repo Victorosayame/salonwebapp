@@ -1,6 +1,10 @@
 import { jest } from '@jest/globals';
 import type { Connection } from 'mongoose';
-import { authIndexManifest, coreIndexManifest } from './core-indexes';
+import {
+  authIndexManifest,
+  coreIndexManifest,
+  spec0005IndexManifest,
+} from './core-indexes';
 import { migrationCollection, type MigrationRecord } from './migration-record';
 import { deployDatabaseIndexes, recordMigration } from './migrations';
 
@@ -64,7 +68,7 @@ describe('recorded index migrations', () => {
     expect(store.insert).not.toHaveBeenCalled();
   });
 
-  it('deploys the auth manifest separately and verifies an idempotent replay (AC-15, AC-16)', async () => {
+  it('adds the catalogue manifest after the immutable auth baseline and replays it (AC-13)', async () => {
     const records = new Map<string, MigrationRecord>();
     const indexes = new Map<string, Record<string, unknown>[]>();
     const db = {
@@ -93,20 +97,34 @@ describe('recorded index migrations', () => {
         },
       }),
     } as unknown as NonNullable<Connection['db']>;
-    const first = await deployDatabaseIndexes(db, 'create', 'phase-one-test');
-    expect(first.created).toBe(
+    const baseline = await deployDatabaseIndexes(
+      db,
+      'create',
+      'phase-one-test',
+      'auth-baseline',
+    );
+    expect(baseline.created).toBe(
       1 +
         [...coreIndexManifest(), ...authIndexManifest()].reduce(
           (count, item) => count + item.indexes.length,
           0,
         ),
     );
+    expect(baseline.verified).toBe(39);
+    const first = await deployDatabaseIndexes(db, 'create', 'phase-one-test');
+    expect(spec0005IndexManifest()[0].indexes).toHaveLength(3);
+    expect(first).toEqual({ created: 3, verified: 42 });
     const snapshot = [...records];
     expect(snapshot.map(([id]) => id)).toEqual([
       '0001-core-indexes',
       '0002-auth-indexes',
+      '0003-services-staff-schedules',
     ]);
-    const expected = { created: 0, verified: first.created };
+    expect(snapshot.slice(0, 2).map(([, record]) => record.checksum)).toEqual([
+      '9650686320b0a806c28e5e165211b84e2c7ec7dc9d90c9c3cb7b3395f427c7bc',
+      'e53633e982f0cef0ebaf65573d4fcdb319beb3489e6fff0300cb6d5a49d33870',
+    ]);
+    const expected = { created: 0, verified: first.verified };
     await expect(
       deployDatabaseIndexes(db, 'verify', 'phase-one-test'),
     ).resolves.toEqual(expected);
@@ -114,5 +132,13 @@ describe('recorded index migrations', () => {
       deployDatabaseIndexes(db, 'create', 'phase-one-test'),
     ).resolves.toEqual(expected);
     expect([...records]).toEqual(snapshot);
+    const catalogue = records.get('0003-services-staff-schedules')!;
+    records.set(catalogue.migrationId, {
+      ...catalogue,
+      checksum: '0'.repeat(64),
+    });
+    await expect(
+      deployDatabaseIndexes(db, 'create', 'phase-one-test'),
+    ).rejects.toThrow('Checksum mismatch');
   });
 });

@@ -164,7 +164,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       if (connection.db?.databaseName !== 'salon_test_002')
         throw new Error('Wrong connected database.');
       db = connection.db;
-      await deployDatabaseIndexes(db, 'verify', 'phase-3-http-preflight');
+      await deployDatabaseIndexes(
+        db,
+        'verify',
+        'phase-3-http-preflight',
+        'auth-baseline',
+      );
       await probeTransactions(connection);
       migrated = await db
         .collection(migrationCollection)
@@ -219,7 +224,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             .sort({ migrationId: 1 })
             .toArray(),
         ).toEqual(migrated);
-        await deployDatabaseIndexes(db, 'verify', 'phase-3-http-postflight');
+        await deployDatabaseIndexes(
+          db,
+          'verify',
+          'phase-3-http-postflight',
+          'auth-baseline',
+        );
       } finally {
         await app?.close();
       }

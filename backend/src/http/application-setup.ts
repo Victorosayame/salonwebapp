@@ -22,8 +22,13 @@ export function configureHttpApplication(
     origin: (origin, callback) => callback(null, origin === frontendOrigin),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
-    exposedHeaders: ['Retry-After'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-CSRF-Token',
+      'If-Match',
+    ],
+    exposedHeaders: ['Retry-After', 'ETag'],
   });
   app.useBodyParser('json', {
     limit: '8kb',

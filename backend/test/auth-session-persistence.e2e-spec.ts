@@ -113,6 +113,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         db,
         'verify',
         'spec-0004-phase-2-session-preflight',
+        'auth-baseline',
       );
       await probeTransactions(connection);
       migrationBaseline = await db
@@ -284,6 +285,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           db,
           'verify',
           'spec-0004-phase-2-session-postflight',
+          'auth-baseline',
         );
         expect(
           await db

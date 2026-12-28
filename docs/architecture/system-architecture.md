@@ -40,10 +40,10 @@ Controllers and clients must not choose the authorization scope. Service and per
 | `users` | Global identities | `users` |
 | `memberships` | Business roles and ownership | `memberships` |
 | `services` | Service catalogue and deposit overrides | `services` |
-| `staff` | Profiles, eligibility, and schedules | `staffProfiles`, `staffSchedules` |
+| `staff` | Account linked profiles, embedded service assignments with staff specific durations, eligibility, and schedules | `staffProfiles`, `staffSchedules` |
 | `appointments` | Availability, booking, lifecycle, and history | `appointments`, `slotReservations` |
 | `payments` | Manual records, gateway verification, and refunds | `payments` |
-| `reviews` | Verified appointment reviews and moderation | `reviews` |
+| `reviews` | Future verified two way appointment ratings and moderation, pending SPEC 0007 reconciliation | `reviews` |
 | `notifications` | Delivery intent and result | `notifications` |
 | `analytics` | Read only business metrics | Reads appointments and payments |
 

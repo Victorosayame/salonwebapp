@@ -48,6 +48,12 @@ import {
     SessionAdministrationService,
     SessionAdministrationFilter,
   ],
-  exports: [AuthService, CsrfGuard, SessionAuthGuard],
+  exports: [
+    AuthService,
+    AuthCookieService,
+    CsrfService,
+    CsrfGuard,
+    SessionAuthGuard,
+  ],
 })
 export class AuthModule {}

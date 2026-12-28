@@ -78,7 +78,7 @@ Mongoose schemas use explicit collection names, `strict: "throw"`, timestamps, e
 | `currency` | string | yes | `NGN` in the first release |
 | `contact` | object | yes | Public phone, optional email, WhatsApp number, and configured address |
 | `branding` | object | yes | Public logo and image URLs, colours, and display text |
-| `serviceCategories` | array | yes | Embedded category subdocuments with ObjectId, name, slug, order, and active state |
+| `serviceCategories` | array | yes | Embedded category subdocuments with stable ObjectId, name, slug, description, order, lifecycle, deactivation time, and optimistic version |
 | `openingHours` | array | yes | Weekly business opening intervals in local wall clock time |
 | `bookingSettings` | object | yes | Confirmation mode, notice limits, booking horizon, cancellation rules, and `slotIntervalMinutes: 15` |
 | `depositSettings` | object | yes | Default deposit policy and allowed manual methods |
@@ -146,7 +146,6 @@ Use the existing global `passwordResetTokens` collection with `auth_reset_select
 | `slug` | string | yes | Lowercase business scoped slug |
 | `description` | string | yes | Length limited public text |
 | `priceKobo` | integer | yes | Zero or greater |
-| `durationMinutes` | integer | yes | Positive multiple of 15 |
 | `bufferBeforeMinutes` | integer | yes | Zero or positive multiple of 15 |
 | `bufferAfterMinutes` | integer | yes | Zero or positive multiple of 15 |
 | `imageUrls` | string array | yes | Managed storage URLs, no binary data |
@@ -154,36 +153,39 @@ Use the existing global `passwordResetTokens` collection with `auth_reset_select
 | `sortOrder` | integer | yes | Business controlled order |
 | `isActive` | boolean | yes | Public availability flag |
 | `deactivatedAt` | Date or null | no | Soft deletion record |
+| `version` | integer | yes | Optimistic update version |
 
 Indexes:
 
 1. Unique `{ businessId: 1, slug: 1 }`.
-2. `{ businessId: 1, isActive: 1, categoryId: 1, sortOrder: 1 }`.
+2. `{ businessId: 1, isActive: 1, categoryId: 1, sortOrder: 1, _id: 1 }`.
+3. `{ businessId: 1, updatedAt: -1, _id: -1 }`.
 
 ## Staff profiles and schedules
 
-`staffProfiles` represents a professional even when that person has no login account.
+`staffProfiles` represents the business owned public and operational profile for a professional. A pending profile may exist during invitation preparation, but every active professional requires an active same business membership and login account. The membership `staffProfileId` is the authoritative profile and account link.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `businessId` | ObjectId | yes | Tenant owner |
-| `userId` | ObjectId or null | no | Optional global login identity |
 | `slug` | string | yes | Public business scoped slug |
 | `displayName` | string | yes | Public professional name |
 | `bio` | string | yes | Length limited public profile |
 | `specialties` | string array | yes | Display and search labels |
-| `serviceIds` | ObjectId array | yes | Services this professional may perform |
+| `serviceAssignments` | subdocument array | yes | Bounded unique service relationships with stable id, duration, lifecycle, and version |
 | `imageUrl` | string or null | no | Managed storage URL |
 | `sortOrder` | integer | yes | Public order |
-| `isActive` | boolean | yes | Availability and publication flag |
+| `status` | enum | yes | `PENDING`, `ACTIVE`, or `INACTIVE` |
 | `deactivatedAt` | Date or null | no | Soft deletion record |
+| `version` | integer | yes | Optimistic update version |
 
 Indexes:
 
 1. Unique `{ businessId: 1, slug: 1 }`.
-2. Partial unique `{ businessId: 1, userId: 1 }` when `userId` exists.
-3. `{ businessId: 1, isActive: 1, sortOrder: 1 }`.
-4. `{ businessId: 1, serviceIds: 1, isActive: 1 }`.
+2. `{ businessId: 1, status: 1, sortOrder: 1, _id: 1 }`.
+3. `{ businessId: 1, "serviceAssignments.serviceId": 1, status: 1 }`.
+
+Each assignment has one same business `serviceId`, an explicit `durationMinutes` from 15 through 480 in 15 minute steps, lifecycle fields, and a stable subdocument ObjectId. Price never appears on an assignment. One profile contains at most one assignment for a service. The existing partial unique membership index `{ businessId: 1, staffProfileId: 1 }` prevents two memberships from claiming one profile.
 
 `staffSchedules` contains one schedule per staff profile. Weekly hours, breaks, days off, and date exceptions are embedded because they are loaded and changed as one bounded schedule.
 
@@ -251,7 +253,7 @@ Indexes:
 
 Appointment queries help display schedules, but they are not the concurrency lock.
 
-For multiple services, resolve each service deposit policy from its override or the business default. The appointment policy is `REQUIRED` when any selected service resolves to required, `OPTIONAL` when none is required and at least one is optional, and `NONE` otherwise. `depositRequiredKobo` is the sum of the calculated required service deposits. Optional deposits never block automatic confirmation.
+For multiple services, resolve each service deposit policy from its override or the business default. The appointment policy is `REQUIRED` when any selected service resolves to required, `OPTIONAL` when none is required and at least one is optional, and `NONE` otherwise. `depositRequiredKobo` is the sum of the calculated required service deposits. Optional deposits never block automatic confirmation. Each service snapshot takes duration from the selected professional's active assignment and takes name, price, and buffers from the service.
 
 Service timing is deterministic. The first service begins at `startAt`. Each later service begins after the prior service duration plus the larger of the prior after buffer and the next before buffer. `endAt` includes these internal transition intervals. `occupiedStartAt` is `startAt` minus the first before buffer. `occupiedEndAt` is the final service end plus its after buffer.
 
@@ -337,7 +339,7 @@ Appointment payment totals remain reconcilable from successful charge and refund
 
 ## Reviews
 
-`reviews` contains one verified review per completed appointment in the initial release.
+The existing `reviews` section is a one direction draft. The SPEC 0007 roadmap now requires customer to staff and private staff to customer ratings, each linked to a verified completed appointment and unique per appointment and direction. Guest customer proof must work without customer authentication. SPEC 0007 must finalize the schema, indexes, visibility, moderation, submission period, and aggregation contract before any rating migration or code is implemented.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|

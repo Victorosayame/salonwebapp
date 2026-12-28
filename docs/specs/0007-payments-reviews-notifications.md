@@ -1,8 +1,8 @@
-# SPEC 0007: Payments, Reviews, and Notifications
+# SPEC 0007: Payments, Two Way Ratings, and Notifications
 
 **Date:** 2026-11-30
-**Status:** Ready for implementation
-**Architecture decision:** Accepted
+**Status:** Payments and notifications are implementation ready after prerequisites. Two way ratings require SPEC 0007 architecture finalisation.
+**Architecture decision:** Payments and notifications accepted. Two way rating architecture pending.
 **Depends on:** SPEC 0002, SPEC 0003, and SPEC 0006
 
 ## Summary
@@ -19,8 +19,8 @@ Provide the supporting records needed for deposits, balances, refunds, trustwort
 2. Manual cash, bank transfer, POS, and other approved payment records.
 3. Future gateway fields, verification, webhook idempotency, and refunds.
 4. Deposit, balance, full payment, failure, cancellation, and refund history.
-5. One verified review per completed appointment.
-6. Review moderation and public publication state.
+5. Verified customer to staff and staff to customer ratings linked to completed appointments.
+6. Rating moderation and direction specific visibility.
 7. Email notification intent, delivery result, retry metadata, and idempotency.
 
 ## Non goals
@@ -32,6 +32,21 @@ Provide the supporting records needed for deposits, balances, refunds, trustwort
 5. No automated WhatsApp Business API or SMS delivery.
 6. No public review reply feature.
 7. No Redis or message broker requirement.
+
+## Future two way ratings requirement
+
+This roadmap requirement supersedes the one direction review assumption elsewhere in this draft. Before rating implementation begins, SPEC 0007 must reconcile its review data model, indexes, routes, acceptance criteria, and architecture documents around these fixed requirements:
+
+1. A customer can rate the staff member assigned to a verified completed appointment using an integer from 1 through 5.
+2. An assigned staff member can rate the customer from the same verified completed appointment using an integer from 1 through 5.
+3. Every rating is tenant scoped and linked to one completed appointment. A public appointment reference alone is not verification.
+4. Customer to staff ratings may become visible on public staff profiles under the final visibility and moderation policy.
+5. Staff to customer ratings remain private and tenant scoped. They never appear through public routes.
+6. Duplicate ratings are prevented for each appointment and direction.
+7. A verified guest customer can submit a customer to staff rating through the signed appointment access proof without creating or authenticating a customer account.
+8. Moderation, visibility, submission periods, comment support, and rating aggregation rules remain open and must be finalized in SPEC 0007 before implementation.
+
+SPEC 0005 preserves stable `staffProfileId` and `membershipId` values for these future relationships. SPEC 0006 preserves the completed appointment, actual assigned profile, customer snapshot, optional customer user id, and guest access proof. SPEC 0005 must not implement rating persistence, indexes, endpoints, aggregation, or UI.
 
 ## Data models
 
@@ -67,6 +82,8 @@ Provide the supporting records needed for deposits, balances, refunds, trustwort
 Refund amounts are positive. The link to the original payment gives them negative effect during aggregation.
 
 ### Review
+
+The table below is the earlier customer to staff draft. It is not implementation ready and must be replaced by the two way rating contract before rating work begins.
 
 | Field | Type | Required | Validation |
 |---|---|---|---|
@@ -116,7 +133,7 @@ Refund amounts are positive. The link to the original payment gives them negativ
 
 1. One appointment has many payment records.
 2. One refund links to one original successful payment.
-3. One completed appointment has at most one review.
+3. One completed appointment has at most one rating in each direction. The exact uniqueness index is deferred to the rating architecture reconciliation.
 4. One appointment may produce many notification records for different events and recipients.
 5. Every business owned reference must point to a record in the same business.
 
@@ -132,6 +149,8 @@ Refund amounts are positive. The link to the original payment gives them negativ
 6. `{ businessId: 1, originalPaymentId: 1 }`.
 
 ### Reviews
+
+These indexes describe the earlier one direction draft. They are not approved for deployment and must be replaced during SPEC 0007 rating architecture finalisation.
 
 1. Unique `{ businessId: 1, appointmentId: 1 }`.
 2. `{ businessId: 1, status: 1, publishedAt: -1 }`.
@@ -192,13 +211,13 @@ Original successful charges remain `SUCCEEDED`. Refund rows use their own `PENDI
 1. The appointment must be `COMPLETED`.
 2. The reviewer must prove authenticated ownership or present the valid signed guest access token issued for the appointment.
 3. Public reference alone is insufficient.
-4. One appointment creates at most one review.
+4. One appointment creates at most one rating in each direction.
 5. Rating is an integer from 1 through 5.
 6. Comment is plain text, length limited, and safely rendered.
 7. Public reads return only `PUBLISHED` reviews.
 8. Moderation actions record actor, time, and reason code.
 
-Automatic publication or required moderation remains a business setting to confirm before implementation. Until confirmed, new reviews use `PENDING`.
+Automatic publication or required moderation remains a business setting to confirm before implementation. Public visibility applies only to eligible customer to staff ratings. Staff to customer ratings are always private. No rating implementation begins until the remaining rating rules are finalized.
 
 ## Notification rules
 
@@ -254,7 +273,7 @@ Provider endpoints remain disabled until provider configuration, signature verif
 3. **AC-3:** Client redirects and client supplied status cannot mark a gateway payment successful.
 4. **AC-4:** Provider references, events, and request keys are idempotent.
 5. **AC-5:** Refunds cannot exceed the remaining refundable successful amount.
-6. **AC-6:** A completed appointment can produce at most one verified review.
+6. **AC-6:** A completed appointment can produce at most one verified 1 through 5 rating in each direction, including verified guest customer submission without customer authentication.
 7. **AC-7:** Public review reads expose only published safe fields.
 8. **AC-8:** Notification intent is durable and provider delivery occurs outside the originating transaction.
 9. **AC-9:** Transient notification failure can retry without sending duplicate event intent.
@@ -274,7 +293,7 @@ Provider endpoints remain disabled until provider configuration, signature verif
 3. Integration test payment idempotency and provider reference uniqueness.
 4. Test duplicate and out of order webhook events when a provider is introduced.
 5. Test invalid and valid webhook signatures when a provider is introduced.
-6. Unit and HTTP test completed appointment review eligibility, ownership proof, uniqueness, moderation, and safe projection.
+6. Unit and HTTP test completed appointment rating eligibility, both directions, ownership or staff assignment proof, per direction uniqueness, guest proof, moderation, and public versus private projection.
 7. Unit test notification idempotency keys, transient retry, permanent failure, and successful delivery state.
 8. Integration test notification intent creation inside an appointment transaction and delivery only after commit.
 9. Test cross business access for every repository and route.
@@ -314,7 +333,7 @@ Keeping reviews tied to appointments reduces spam and fabrication. It excludes r
 
 1. Payment gateway, webhook event model, and reconciliation schedule.
 2. Email provider, sender identity, retry intervals, and retention.
-3. Automatic publication or required moderation for new reviews.
+3. Rating moderation, customer to staff public visibility, submission periods, comment support, and aggregation rules.
 4. Refund approval policy and whether gateway refunds require two person approval.
 5. Financial and notification retention periods.
 
