@@ -1,4 +1,9 @@
 import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+import {
+  StaffProfile,
+  StaffProfileSchema,
+} from '../staff/staff-profile.schema';
 import { AuthSecurityModule } from '../auth/auth-security.module';
 
 import { BusinessesModule } from '../businesses/businesses.module';
@@ -13,6 +18,9 @@ import { OwnershipLifecycleService } from './ownership-lifecycle.service';
     UsersModule,
     MembershipsModule,
     AuthSecurityModule,
+    MongooseModule.forFeature([
+      { name: StaffProfile.name, schema: StaffProfileSchema },
+    ]),
   ],
   providers: [BusinessProvisioningService, OwnershipLifecycleService],
   exports: [
@@ -21,6 +29,7 @@ import { OwnershipLifecycleService } from './ownership-lifecycle.service';
     MembershipsModule,
     BusinessProvisioningService,
     OwnershipLifecycleService,
+    MongooseModule,
   ],
 })
 export class CorePersistenceModule {}

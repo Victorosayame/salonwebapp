@@ -41,8 +41,15 @@ import {
 } from '../src/rate-limit/rate-limit.store';
 import { isolatedTestDatabaseName } from './test-database-name';
 import { barrier } from './transaction-barrier';
+import { StaffModule } from '../src/staff/staff.module';
+import { OwnershipLifecycleService } from '../src/core/ownership-lifecycle.service';
+import { MembershipRole, MembershipStatus } from '../src/core/core.enums';
+import { trustedBusinessContext } from '../src/core/trusted-business-context';
+import { UserRepository } from '../src/users/user.repository';
+import type { MigrationRecord } from '../src/database/migration-record';
 
 const uri = process.env.AUTH_PERSISTENCE_TEST_MONGODB_URI;
+const phaseTwo = process.env.STAFF_PHASE2_ATLAS === '1';
 if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
   throw new Error('An authorized test URI is required.');
 
@@ -66,6 +73,8 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
     let db: NonNullable<Connection['db']>;
     let migrated: unknown;
     let admin: ReturnType<typeof credential>;
+    let ownership: OwnershipLifecycleService;
+    let usersRepository: UserRepository;
 
     const settings = (businessSlug: string, email: string) => ({
       business: {
@@ -133,6 +142,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             serverSelectionTimeoutMS: 10000,
           }),
           AuthModule,
+          StaffModule,
         ],
       })
         .overrideProvider(ConfigService)
@@ -147,6 +157,8 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           },
         })
         .compile();
+      ownership = fixture.get(OwnershipLifecycleService);
+      usersRepository = fixture.get(UserRepository);
       app = fixture.createNestApplication<NestExpressApplication>({
         logger: false,
       });
@@ -171,15 +183,55 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         'auth-baseline',
       );
       await probeTransactions(connection);
+      if (phaseTwo) {
+        const records = db.collection<MigrationRecord>(migrationCollection);
+        const before = await records.find().sort({ migrationId: 1 }).toArray();
+        expect(
+          await deployDatabaseIndexes(
+            db,
+            'verify',
+            'staff-baseline',
+            'catalogue-baseline',
+          ),
+        ).toEqual({ verified: 42, created: 0 });
+        expect(before.map(({ migrationId }) => migrationId)).toEqual(
+          before.length === 3
+            ? [
+                '0001-core-indexes',
+                '0002-auth-indexes',
+                '0003-services-staff-schedules',
+              ]
+            : [
+                '0001-core-indexes',
+                '0002-auth-indexes',
+                '0003-services-staff-schedules',
+                '0004-staff-profiles',
+              ],
+        );
+        const applied = await deployDatabaseIndexes(
+          db,
+          'create',
+          'staff-phase-two',
+        );
+        expect(applied.verified).toBe(45);
+        expect(applied.created).toBeLessThanOrEqual(
+          before.length === 3 ? 3 : 0,
+        );
+        const after = await records.find().sort({ migrationId: 1 }).toArray();
+        expect(after).toHaveLength(4);
+        expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
+        expect(
+          await deployDatabaseIndexes(db, 'create', 'staff-replay'),
+        ).toEqual({ verified: 45, created: 0 });
+      }
       migrated = await db
         .collection(migrationCollection)
         .find()
         .sort({ migrationId: 1 })
         .toArray();
-      expect(migrated).toHaveLength(2);
       configureHttpApplication(app, config);
       await app.init();
-    }, 60_000);
+    }, 180_000);
 
     afterAll(async () => {
       try {
@@ -202,6 +254,14 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           'memberships',
         ])
           await db.collection(collection).deleteMany({ businessId });
+        if (phaseTwo) {
+          for (const collection of ['staffProfiles', 'services']) {
+            await db.collection(collection).deleteMany({ businessId });
+            expect(
+              await db.collection(collection).countDocuments({ businessId }),
+            ).toBe(0);
+          }
+        }
         for (const collection of ['totpCredentials', 'totpRecoveryCodes'])
           await db.collection(collection).deleteMany({ userId });
         await db
@@ -228,12 +288,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           db,
           'verify',
           'phase-3-http-postflight',
-          'auth-baseline',
+          phaseTwo ? 'all' : 'auth-baseline',
         );
       } finally {
         await app?.close();
       }
-    }, 60_000);
+    }, 180_000);
 
     function credential(response: Response) {
       const headers = response.headers['set-cookie'] as unknown as string[];
@@ -760,25 +820,274 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         displayName: 'Fictional Profile',
         roles: ['STAFF'],
       };
-      await post(inviteBase, staff, manager).expect(201);
-      await post(
-        '/auth/invitations/accept',
-        {
-          token: mailed(staff.email, 'INVITATION'),
-          displayName: staff.displayName,
-          password,
-        },
-        await bootstrap(),
-      ).expect(202);
-      await post('/auth/email-verification/confirm', {
-        token: mailed(staff.email, 'VERIFICATION'),
-      }).expect(204);
-      await post(
-        '/auth/login',
-        { email: staff.email, password },
-        await bootstrap(),
-      ).expect(403);
+      await post(inviteBase, staff, manager).expect(400);
     }, 180_000);
+
+    (phaseTwo ? it : it.skip)(
+      'links and activates real staff once, publishes discovery without a schedule, and revokes access',
+      async () => {
+        const base = '/api/v1';
+        const http = () => request(app.getHttpServer());
+        const category = await post(
+          '/admin/service-categories',
+          { name: 'Haircuts', slug: 'haircuts' },
+          admin,
+        ).expect(201);
+        const service = await post(
+          '/admin/services',
+          {
+            categoryId: (category.body as { id: string }).id,
+            name: 'Classic cut',
+            slug: 'classic-cut',
+            priceKobo: 300000,
+          },
+          admin,
+        ).expect(201);
+        const serviceId = (service.body as { id: string }).id;
+        const profile = await post(
+          '/admin/staff',
+          { displayName: 'Fictional Professional', slug: 'professional' },
+          admin,
+        ).expect(201);
+        const staffProfileId = (profile.body as { id: string }).id;
+        const local = await db.collection('businesses').findOne({ slug });
+        const foreignSlug = `foreign-${tag}`;
+        const existingForeign = await db
+          .collection('businesses')
+          .findOne({ slug: foreignSlug });
+        const foreignBusinessId =
+          existingForeign?._id ??
+          new Types.ObjectId(
+            (
+              await provisionFirstOwner(
+                connection,
+                foreignSlug,
+                settings(foreignSlug, `foreign-${tag}@example.test`),
+                () => Promise.resolve(password),
+              )
+            ).businessId,
+          );
+        const foreignProfileId = new Types.ObjectId();
+        const foreignServiceId = new Types.ObjectId();
+        await db.collection('staffProfiles').insertOne({
+          _id: foreignProfileId,
+          businessId: foreignBusinessId,
+          slug: 'fixture-foreign-staff',
+          status: 'PENDING',
+        });
+        await db.collection('services').insertOne({
+          _id: foreignServiceId,
+          businessId: foreignBusinessId,
+          slug: 'fixture-foreign-service',
+          isActive: true,
+        });
+        const profilePath = `${base}/admin/staff/${staffProfileId}`;
+        const assign = (
+          durationMinutes: number,
+          tag = '"staff-profile-1"',
+          target = serviceId,
+        ) =>
+          http()
+            .put(`${profilePath}/services/${target}`)
+            .set('Origin', origin)
+            .set('Cookie', admin.cookie)
+            .set('X-CSRF-Token', admin.csrf)
+            .set('If-Match', tag)
+            .send({ durationMinutes });
+        await assign(16).expect(400);
+        await assign(
+          30,
+          '"staff-profile-1"',
+          foreignServiceId.toHexString(),
+        ).expect(404);
+        const patchService = (isActive: boolean, version: number) =>
+          http()
+            .patch(`${base}/admin/services/${serviceId}`)
+            .set('Origin', origin)
+            .set('Cookie', admin.cookie)
+            .set('X-CSRF-Token', admin.csrf)
+            .set('If-Match', `"service-${version}"`)
+            .send({ isActive });
+        await patchService(false, 1).expect(200);
+        await assign(30).expect(409);
+        await patchService(true, 2).expect(200);
+        const writes = await Promise.all([assign(30), assign(45)]);
+        expect(writes.map(({ status }) => status).sort()).toEqual([200, 409]);
+        await http().get(`${base}/public/staff/professional`).expect(404);
+        const input = {
+          email: `genuine-staff-${tag}@example.test`,
+          displayName: 'Fictional Professional',
+          roles: ['STAFF'],
+          staffProfileId,
+        };
+        await post(
+          inviteBase,
+          { ...input, staffProfileId: foreignProfileId.toHexString() },
+          admin,
+        ).expect(404);
+        const invite = await post(inviteBase, input, admin).expect(201);
+        const membershipId = new Types.ObjectId(
+          (invite.body as { membershipId: string }).membershipId,
+        );
+        await post(
+          inviteBase,
+          { ...input, email: `duplicate-${tag}@example.test` },
+          admin,
+        ).expect(409);
+        expect(
+          await db.collection('users').countDocuments({
+            emailNormalized: `duplicate-${tag}@example.test`,
+          }),
+        ).toBe(0);
+        const oldToken = mailed(input.email, 'INVITATION');
+        await post(
+          `${inviteBase}/${(invite.body as { id: string }).id}/resend`,
+          {},
+          admin,
+        ).expect(200);
+        const accept = (token: string) =>
+          bootstrap().then((pre) =>
+            post(
+              '/auth/invitations/accept',
+              {
+                token,
+                displayName: input.displayName,
+                password,
+              },
+              pre,
+            ),
+          );
+        expect((await accept(oldToken)).status).toBe(400);
+        const accepted = await accept(mailed(input.email, 'INVITATION'));
+        expect(accepted.status).toBe(202);
+        await post('/auth/email-verification/confirm', {
+          token: mailed(input.email, 'VERIFICATION'),
+        }).expect(204);
+        const challenge = credential(
+          await post(
+            '/auth/login',
+            { email: input.email, password },
+            await bootstrap(),
+          ).expect(202),
+        );
+        const setup = await post('/auth/2fa/enrolment', {}, challenge).expect(
+          200,
+        );
+        const confirm = async () =>
+          post(
+            '/auth/2fa/enrolment/confirm',
+            {
+              code: await generateTotp(
+                (setup.body as { manualKey: string }).manualKey,
+                new Date(),
+              ),
+            },
+            challenge,
+          );
+        const failure = jest
+          .spyOn(usersRepository, 'recordSuccessfulLogin')
+          .mockRejectedValueOnce(new Error('fixture rollback'));
+        try {
+          expect((await confirm()).status).toBe(503);
+        } finally {
+          failure.mockRestore();
+        }
+        const membership = db.collection<{
+          _id: Types.ObjectId;
+          userId: Types.ObjectId;
+          businessId: Types.ObjectId;
+          staffProfileId: Types.ObjectId;
+          status: string;
+          roles: MembershipRole[];
+        }>('memberships');
+        const pending = await membership.findOne({ _id: membershipId });
+        expect(pending).toMatchObject({
+          status: 'INVITED',
+          staffProfileId: new Types.ObjectId(staffProfileId),
+        });
+        expect(
+          await db.collection('authSessions').countDocuments({ membershipId }),
+        ).toBe(0);
+        await http().get(`${base}/public/staff/professional`).expect(404);
+        const activation = await Promise.all([confirm(), confirm()]);
+        expect(activation.filter(({ status }) => status === 200)).toHaveLength(
+          1,
+        );
+        const staffSession = credential(
+          activation.find(({ status }) => status === 200)!,
+        );
+        expect(
+          await db
+            .collection('authSessions')
+            .countDocuments({ membershipId, revokedAt: null }),
+        ).toBe(1);
+        expect(await membership.findOne({ _id: membershipId })).toMatchObject({
+          status: 'ACTIVE',
+        });
+        const publicStaff = await http()
+          .get(`${base}/public/staff/professional`)
+          .expect(200);
+        expect(publicStaff.body).toMatchObject({
+          id: staffProfileId,
+          bookingEligible: false,
+          services: [{ priceKobo: 300000, currency: 'NGN' }],
+        });
+        expect(publicStaff.body).not.toHaveProperty('membershipId');
+        await http().get(`${base}/public/services/classic-cut`).expect(200);
+        const detail = await http()
+          .get(profilePath)
+          .set('Cookie', admin.cookie)
+          .expect(200);
+        expect(
+          (detail.body as { serviceAssignments: unknown[] }).serviceAssignments,
+        ).toHaveLength(1);
+        const patchProfile = (status: string, tag: string) =>
+          http()
+            .patch(profilePath)
+            .set('Origin', origin)
+            .set('Cookie', admin.cookie)
+            .set('X-CSRF-Token', admin.csrf)
+            .set('If-Match', tag)
+            .send({ status });
+        const disabled = await patchProfile(
+          'INACTIVE',
+          String(detail.headers.etag),
+        ).expect(200);
+        await http().get(`${base}/public/staff/professional`).expect(404);
+        await http()
+          .get(`${base}/auth/me`)
+          .set('Cookie', staffSession.cookie)
+          .expect(200);
+        await patchProfile('ACTIVE', String(disabled.headers.etag)).expect(200);
+        await http().get(`${base}/public/staff/professional`).expect(200);
+        const owner = await membership.findOne({
+          businessId: local!._id,
+          roles: MembershipRole.Owner,
+        });
+        const change = (status: MembershipStatus) =>
+          ownership.changeMembershipAuthorization(
+            trustedBusinessContext(pending!.businessId),
+            membershipId,
+            owner!.userId,
+            {
+              roles: [MembershipRole.Staff],
+              status,
+              reasonCode: 'TEST_STAFF_LIFECYCLE',
+            },
+          );
+        await change(MembershipStatus.Suspended);
+        await http().get(`${base}/public/staff/professional`).expect(404);
+        await http()
+          .get(`${base}/auth/me`)
+          .set('Cookie', staffSession.cookie)
+          .expect(401);
+        await change(MembershipStatus.Revoked);
+        expect(await membership.findOne({ _id: membershipId })).toMatchObject({
+          status: 'REVOKED',
+        });
+      },
+      180_000,
+    );
 
     it('rate-limits generic resend and retains invitations across mail delivery failure', async () => {
       const email = `unavailable-${tag}@example.test`;

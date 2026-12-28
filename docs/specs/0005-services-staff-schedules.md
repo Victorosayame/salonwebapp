@@ -251,7 +251,7 @@ Planned profile indexes are unique `{ businessId: 1, slug: 1 }`, `{ businessId: 
 9. `If-Match` carries `"category-<version>"`, `"service-<version>"`, `"staff-profile-<version>"`, or `"schedule-<version>"` for protected updates. A stale tag returns the corresponding `409 *_VERSION_CONFLICT`.
 10. A client cannot write actor identifiers, version values, schema versions, tenant identifiers, timestamps, membership links, or lifecycle timestamps directly.
 11. Unknown SPEC 0005 DTO properties are rejected by a controller scoped Nest `ValidationPipe` with transformation, whitelist, and forbidden non whitelisted fields. This avoids changing the accepted authentication route validation behavior.
-12. Staff profile, membership, assignment, schedule, business, category, and service status are all rechecked before a professional is public or bookable.
+12. Public discovery in Phase 2 requires an active business and staff profile, a verified login account, an active same business STAFF membership, and at least one active assignment to an active service in an active category. A schedule is not a directory prerequisite. Phase 3 booking eligibility additionally requires a configured valid schedule and compliance with opening hours, breaks, closures, and time off. SPEC 0006 adds actual availability using assignment duration, reservations, existing bookings, and booking policies.
 13. No application route hard deletes a category, service, profile, assignment, or schedule referenced by operational data.
 
 ## Schedule calculation contract
@@ -295,12 +295,14 @@ Phase 1 does not add public catalogue endpoints because public booking eligibili
 |---|---|---|---|
 | `GET`, `POST` | `/admin/staff` | List profiles or create a pending profile | Owner or manager |
 | `GET`, `PATCH` | `/admin/staff/:id` | Detail or versioned profile update | Owner or manager; limited self read later |
-| `PUT` | `/admin/staff/:id/services/:serviceId` | Create, reactivate, or update one assignment duration | Owner or manager |
+| `PUT` | `/admin/staff/:id/services/:serviceId` | Versioned update of one assignment with `durationMinutes` and optional `isActive`. The `If-Match` tag is the current staff profile ETag. | Owner or manager |
 | `GET` | `/admin/staff/:id/schedule` | Read schedule | Owner, manager, or linked staff self |
 | `PUT` | `/admin/staff/:id/schedule` | Replace schedule using `If-Match` | Owner or manager |
 | `GET`, `PUT` | `/admin/business/hours` | Read or replace business opening hours | Owner or permitted manager |
 
 The existing `POST /business/memberships/invitations` remains the only invitation creation route. Phase 2 extends its validated STAFF request with `staffProfileId`; it does not create a second onboarding route.
+
+Phase 2 public staff responses set `bookingEligible: false`. A directory listing, a public service duration, or a published profile never confirms an appointment time.
 
 ## Value sourcing
 
@@ -369,8 +371,8 @@ Run all quality gates, live additive migration verification, regression checks, 
 | `AC-03` | Every reference is tenant scoped and duplicate logical relationships are prevented. | Foreign id HTTP tests; unique index and concurrent write Atlas tests | 1 onward |
 | `AC-04` | A real active professional requires the exact same business membership, account, invitation proofs, and profile link. | Retaining invitation acceptance and activation tests; missing, foreign, and duplicate link negatives | 2 |
 | `AC-05` | Concurrent link, reissue, activation, rollback, and deactivation preserve one authoritative relationship. | Retaining Atlas race and rollback tests in both sensitive orderings | 2 |
-| `AC-06` | Eligibility requires active business, user, membership, profile, category, service, assignment, and configured schedule. | Eligibility unit matrix, public HTTP projection, and revocation integration | 2 and 3 |
-| `AC-07` | Specific and `ANY` candidate discovery uses each eligible professional's duration without exposing private identity data. | Public HTTP discovery and projection tests | 2 and SPEC 0006 |
+| `AC-06` | Public discovery requires active verified account, membership, profile, business, category, service and assignment. Booking eligibility also requires a valid schedule and effective working hours. | HTTP directory lists a qualifying professional without a schedule and marks the profile ineligible for booking. Revocation removes the profile from discovery. Phase 3 verifies working hours. | 2 and 3 |
+| `AC-07` | The Phase 2 directory exposes safe profile and assignment durations. SPEC 0006 uses each candidate's duration for specific and `ANY` availability. | Public HTTP discovery and projection tests, then booking integration tests | 2 and SPEC 0006 |
 | `AC-08` | Weekly windows, breaks, exceptions, weekdays, boundaries, and invalid overlaps are deterministic. | Pure schedule unit tests | 3 |
 | `AC-09` | Effective windows intersect business and staff hours and subtract closures and time off. | Deterministic interval unit fixtures | 3 |
 | `AC-10` | Concurrent schedule writes reject stale versions and future booking writes share the reservation fence. | Atlas stale write and rollback tests; booking race remains explicitly deferred to SPEC 0006 | 3 and SPEC 0006 |

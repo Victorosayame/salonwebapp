@@ -40,7 +40,7 @@ Controllers and clients must not choose the authorization scope. Service and per
 | `users` | Global identities | `users` |
 | `memberships` | Business roles and ownership | `memberships` |
 | `services` | Service catalogue and deposit overrides | `services` |
-| `staff` | Account linked profiles, embedded service assignments with staff specific durations, eligibility, and schedules | `staffProfiles`, `staffSchedules` |
+| `staff` | Account linked profiles, embedded service assignments with staff specific durations, public directory discovery, and later schedule eligibility | `staffProfiles`, `staffSchedules` |
 | `appointments` | Availability, booking, lifecycle, and history | `appointments`, `slotReservations` |
 | `payments` | Manual records, gateway verification, and refunds | `payments` |
 | `reviews` | Future verified two way appointment ratings and moderation, pending SPEC 0007 reconciliation | `reviews` |
@@ -48,6 +48,8 @@ Controllers and clients must not choose the authorization scope. Service and per
 | `analytics` | Read only business metrics | Reads appointments and payments |
 
 The user facing word booking describes the flow. `appointments` is the canonical backend module and persistence name.
+
+Phase 2 publishes eligible staff as directory entries. Phase 3 evaluates configured staff schedules against working time, and SPEC 0006 evaluates appointment availability against occupied duration and reservations.
 
 ## Layering
 

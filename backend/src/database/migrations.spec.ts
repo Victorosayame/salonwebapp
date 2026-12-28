@@ -111,7 +111,12 @@ describe('recorded index migrations', () => {
         ),
     );
     expect(baseline.verified).toBe(39);
-    const first = await deployDatabaseIndexes(db, 'create', 'phase-one-test');
+    const first = await deployDatabaseIndexes(
+      db,
+      'create',
+      'phase-one-test',
+      'catalogue-baseline',
+    );
     expect(spec0005IndexManifest()[0].indexes).toHaveLength(3);
     expect(first).toEqual({ created: 3, verified: 42 });
     const snapshot = [...records];
@@ -126,12 +131,32 @@ describe('recorded index migrations', () => {
     ]);
     const expected = { created: 0, verified: first.verified };
     await expect(
-      deployDatabaseIndexes(db, 'verify', 'phase-one-test'),
+      deployDatabaseIndexes(
+        db,
+        'verify',
+        'phase-one-test',
+        'catalogue-baseline',
+      ),
     ).resolves.toEqual(expected);
     await expect(
-      deployDatabaseIndexes(db, 'create', 'phase-one-test'),
+      deployDatabaseIndexes(
+        db,
+        'create',
+        'phase-one-test',
+        'catalogue-baseline',
+      ),
     ).resolves.toEqual(expected);
     expect([...records]).toEqual(snapshot);
+    expect(snapshot[2][1].checksum).toBe(
+      '131d2cb5fbc89a9f5ecc887c0f11a9ec6019f4a166cb5291a13114171ffc55bd',
+    );
+    await expect(
+      deployDatabaseIndexes(db, 'create', 'staff-test'),
+    ).resolves.toEqual({ created: 3, verified: 45 });
+    expect([...records].slice(0, 3)).toEqual(snapshot);
+    await expect(
+      deployDatabaseIndexes(db, 'create', 'staff-test'),
+    ).resolves.toEqual({ created: 0, verified: 45 });
     const catalogue = records.get('0003-services-staff-schedules')!;
     records.set(catalogue.migrationId, {
       ...catalogue,

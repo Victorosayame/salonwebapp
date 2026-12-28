@@ -10,6 +10,8 @@ import {
   manageMigrationIndex,
   manageSpec0005Indexes,
   spec0005IndexManifest,
+  manageStaffIndexes,
+  staffIndexManifest,
 } from './core-indexes';
 import { migrationCollection, type MigrationRecord } from './migration-record';
 
@@ -82,7 +84,7 @@ export async function deployDatabaseIndexes(
   db: NonNullable<Connection['db']>,
   mode: 'create' | 'verify',
   appliedBy: string,
-  scope: 'all' | 'auth-baseline' = 'all',
+  scope: 'all' | 'auth-baseline' | 'catalogue-baseline' = 'all',
 ) {
   const records = db.collection<MigrationRecord>(migrationCollection);
   let created = 0;
@@ -144,5 +146,26 @@ export async function deployDatabaseIndexes(
     );
   else await recordMigration(store, catalogueMigration, appliedBy);
   const catalogue = await manageSpec0005Indexes(db, 'verify');
-  return { created, verified: baseline + catalogue.verified };
+  const catalogueBaseline = baseline + catalogue.verified;
+  if (scope === 'catalogue-baseline')
+    return { created, verified: catalogueBaseline };
+
+  const staffMigration: Migration = {
+    id: '0004-staff-profiles',
+    checksum: createHash('sha256')
+      .update(JSON.stringify(staffIndexManifest()))
+      .digest('hex'),
+    apply: async () => {
+      created += (await manageStaffIndexes(db, 'create')).created;
+    },
+  };
+  const staffRecord = await store.find(staffMigration.id);
+  if (staffRecord) assertMigrationChecksum(staffMigration, staffRecord);
+  else if (mode === 'verify')
+    throw new IndexDeploymentError(
+      `Missing migration record: ${staffMigration.id}.`,
+    );
+  else await recordMigration(store, staffMigration, appliedBy);
+  const staff = await manageStaffIndexes(db, 'verify');
+  return { created, verified: catalogueBaseline + staff.verified };
 }

@@ -55,6 +55,8 @@ Appointment lists sort by `startAt` then `_id`. Payment and notification lists s
 | `GET` | `/public/staff/:slug` | Public staff detail and eligible services |
 | `GET` | `/public/gallery` | Published gallery items from the later public website scope |
 
+The Phase 2 directory requires an active business and profile, verified account, active same business STAFF membership, and an active assignment to an active service and category. No schedule is needed for discovery. Public staff responses carry `bookingEligible: false` in Phase 2. Assignment durations are descriptive. Phase 3 owns schedule eligibility and SPEC 0006 owns actual appointment availability.
+
 ## Availability and appointment endpoints
 
 | Method | Route | Key input | Key output | Key errors |
@@ -106,7 +108,7 @@ Phase 3 owner provisioning and invitation onboarding are implemented and verifie
 |---|---|---|
 | `POST /auth/email-verification/resend` | `{ email }`, server configured business and the applicable owner or invitation purpose | Generic `202 { message: "If verification is available, you will receive an email." }` |
 | `POST /auth/email-verification/confirm` | `{ token }`, exact live proof and current scoped records | `204` |
-| `POST /business/memberships/invitations` | `{ email, displayName, roles }`, live authorized session and CSRF | `201` safe invitation projection |
+| `POST /business/memberships/invitations` | `{ email, displayName, roles, staffProfileId? }`, live authorized session and CSRF. Phase 2 requires a same business pending profile for STAFF invitations and prohibits the field for other invitations. | `201` safe invitation projection |
 | `GET /business/memberships/invitations` | Live authorized session, optional `cursor` and `limit`, scoped and filtered by role policy | `200 { items, nextCursor }` |
 | `POST /business/memberships/invitations/:id/resend` | Scoped invitation ID, live authorized session and CSRF | `200` safe replacement invitation projection with a new ID and expiry |
 | `DELETE /business/memberships/invitations/:id` | Scoped invitation ID, live authorized session and CSRF | `204` |
@@ -186,7 +188,9 @@ The browser uses `GET /auth/csrf?kind=challenge` for challenge actions after rel
 | `PATCH` | `/admin/services/:id` | Manager | Update or deactivate a service |
 | `GET` | `/admin/staff` | Manager | List staff profiles |
 | `POST` | `/admin/staff` | Manager | Create a staff profile |
+| `GET` | `/admin/staff/:id` | Manager | Read one staff profile and its service assignments, with the profile ETag |
 | `PATCH` | `/admin/staff/:id` | Manager | Update or deactivate a staff profile |
+| `PUT` | `/admin/staff/:id/services/:serviceId` | Manager | Upsert an assignment with `durationMinutes`, optional `isActive`, and the current profile `If-Match` value |
 | `GET` | `/admin/staff/:id/schedule` | Staff with permission | Read a schedule |
 | `PUT` | `/admin/staff/:id/schedule` | Manager | Replace a validated schedule using `If-Match: "schedule-<version>"` |
 | `GET` | `/admin/customers` | Receptionist | Aggregate registered and guest customer history |

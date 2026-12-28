@@ -19,6 +19,7 @@ import {
 import { runTransactionWithRetry } from '../core/transaction';
 import { Membership } from '../memberships/membership.schema';
 import { User } from '../users/user.schema';
+import { lockPendingProfile } from '../staff/staff-profile.schema';
 import {
   createOpaqueToken,
   equalDigest,
@@ -57,7 +58,12 @@ const invalidCursor = () =>
   authError(400, 'INVALID_CURSOR', 'Invalid invitation cursor.');
 type Challenge = InferSchemaType<typeof AuthChallengeSchema>;
 type InviteRow = Invitation & { _id: Types.ObjectId; createdAt: Date };
-type InviteDetails = { email: string; displayName: string; roles: Role[] };
+type InviteDetails = {
+  email: string;
+  displayName: string;
+  roles: Role[];
+  staffProfileId?: string;
+};
 
 @Injectable()
 export class InvitationService {
@@ -82,6 +88,16 @@ export class InvitationService {
   ) {
     const result = await this.write(async (session) => {
       await this.assertActor(actor, details.roles, session);
+      const isStaff = details.roles.includes(Role.Staff);
+      if (isStaff !== Boolean(details.staffProfileId))
+        throw authError(
+          400,
+          'INVALID_AUTH_INPUT',
+          'STAFF invitations require a staff profile.',
+        );
+      const staffProfileId = details.staffProfileId
+        ? new Types.ObjectId(details.staffProfileId)
+        : null;
       let user = await this.users
         .findOne({ emailNormalized: details.email })
         .session(session)
@@ -104,6 +120,20 @@ export class InvitationService {
         { session, timestamps: false },
       );
       const scope = { businessId: actor.businessId, userId: user._id };
+      if (
+        staffProfileId &&
+        !(await lockPendingProfile(
+          this.connection,
+          actor.businessId,
+          staffProfileId,
+          session,
+        ))
+      )
+        throw authError(
+          404,
+          'STAFF_PROFILE_NOT_FOUND',
+          'Pending staff profile not found.',
+        );
       let membership = await this.memberships
         .findOne(scope)
         .session(session)
@@ -116,13 +146,17 @@ export class InvitationService {
               roles: details.roles,
               status: Status.Invited,
               invitedByUserId: actor.userId,
+              staffProfileId,
             },
           ],
           { session },
         );
       if (
         membership.status !== Status.Invited ||
-        !sameRoles(membership.roles, details.roles)
+        !sameRoles(membership.roles, details.roles) ||
+        (staffProfileId
+          ? !membership.staffProfileId?.equals(staffProfileId)
+          : Boolean(membership.staffProfileId))
       )
         throw conflict();
       const old = await this.invitations
@@ -220,6 +254,17 @@ export class InvitationService {
         .session(session)
         .exec();
       if (!member || !user || !sameRoles(member.roles, old.rolesSnapshot))
+        throw notPending();
+      if (
+        member.roles.includes(Role.Staff) &&
+        (!member.staffProfileId ||
+          !(await lockPendingProfile(
+            this.connection,
+            actor.businessId,
+            member.staffProfileId,
+            session,
+          )))
+      )
         throw notPending();
       await this.retire(old, actor.userId, session);
       const invitation = await this.issue(

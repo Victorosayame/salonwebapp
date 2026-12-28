@@ -187,6 +187,8 @@ Indexes:
 
 Each assignment has one same business `serviceId`, an explicit `durationMinutes` from 15 through 480 in 15 minute steps, lifecycle fields, and a stable subdocument ObjectId. Price never appears on an assignment. One profile contains at most one assignment for a service. The existing partial unique membership index `{ businessId: 1, staffProfileId: 1 }` prevents two memberships from claiming one profile.
 
+Public discovery resolves the active profile, verified user and active STAFF membership, plus at least one active assignment whose service and category are active. This does not require a staff schedule. A valid configured schedule and working window are prerequisites for Phase 3 booking eligibility. SPEC 0006 checks occupied duration and reservation state to determine actual availability.
+
 `staffSchedules` contains one schedule per staff profile. Weekly hours, breaks, days off, and date exceptions are embedded because they are loaded and changed as one bounded schedule.
 
 | Field | Type | Required | Notes |

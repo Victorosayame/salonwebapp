@@ -94,17 +94,33 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         'e53633e982f0cef0ebaf65573d4fcdb319beb3489e6fff0300cb6d5a49d33870',
       ],
     ]);
-    expect(before.slice(2).map(({ migrationId }) => migrationId)).toEqual(
-      before.length === 2 ? [] : ['0003-services-staff-schedules'],
+    expect(before.slice(0, 3).map(({ migrationId }) => migrationId)).toEqual(
+      before.length === 2
+        ? ['0001-core-indexes', '0002-auth-indexes']
+        : [
+            '0001-core-indexes',
+            '0002-auth-indexes',
+            '0003-services-staff-schedules',
+          ],
     );
     await probeTransactions(connection);
-    const applied = await deployDatabaseIndexes(db, 'create', 'catalogue-test');
+    const applied = await deployDatabaseIndexes(
+      db,
+      'create',
+      'catalogue-test',
+      'catalogue-baseline',
+    );
     expect(applied.verified).toBe(42);
     expect(applied.created).toBeLessThanOrEqual(before.length === 2 ? 3 : 0);
     ledgerAfterMigration = await ledger();
     expect((await ledger()).slice(0, 2)).toEqual(before.slice(0, 2));
     expect(
-      await deployDatabaseIndexes(db, 'create', 'catalogue-replay'),
+      await deployDatabaseIndexes(
+        db,
+        'create',
+        'catalogue-replay',
+        'catalogue-baseline',
+      ),
     ).toEqual({ verified: 42, created: 0 });
     const businesses = connection.model(Business.name, BusinessSchema);
     catalogue = new CatalogueService(
@@ -147,7 +163,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             .countDocuments({ _id: { $in: fixtureIds } }),
         ).toBe(0);
         expect(
-          await deployDatabaseIndexes(db, 'verify', 'catalogue-postflight'),
+          await deployDatabaseIndexes(
+            db,
+            'verify',
+            'catalogue-postflight',
+            'catalogue-baseline',
+          ),
         ).toEqual({ verified: 42, created: 0 });
         expect(await ledger()).toEqual(ledgerAfterMigration);
       }

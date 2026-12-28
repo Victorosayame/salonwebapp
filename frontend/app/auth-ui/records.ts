@@ -20,7 +20,9 @@ export function useRecords<T, P extends PageResult<T>>(
       setLoading(true);
       try {
         const result = await authRequest<P>(
-          cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path,
+          cursor
+            ? `${path}${path.includes("?") ? "&" : "?"}cursor=${encodeURIComponent(cursor)}`
+            : path,
           { signal: request.signal },
         );
         if (!request.signal.aborted) {

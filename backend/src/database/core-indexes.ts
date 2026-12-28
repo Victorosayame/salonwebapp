@@ -8,6 +8,7 @@ import { MigrationRecordSchema } from './migration-record';
 import { authModels } from '../auth/auth.schemas';
 import { RateLimitSchema } from '../rate-limit/rate-limit.schema';
 import { CatalogueServiceSchema } from '../services/service.schema';
+import { StaffProfileSchema } from '../staff/staff-profile.schema';
 
 type Database = NonNullable<Connection['db']>;
 type IndexMode = 'create' | 'verify';
@@ -235,6 +236,19 @@ export function spec0005IndexManifest() {
     {
       collection: CatalogueServiceSchema.get('collection'),
       indexes: declaredIndexes(CatalogueServiceSchema),
+    },
+  ];
+}
+
+export function manageStaffIndexes(db: Database, mode: IndexMode) {
+  return manageIndexes(db, mode, [StaffProfileSchema]);
+}
+
+export function staffIndexManifest() {
+  return [
+    {
+      collection: StaffProfileSchema.get('collection'),
+      indexes: declaredIndexes(StaffProfileSchema),
     },
   ];
 }

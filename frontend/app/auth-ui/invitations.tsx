@@ -23,6 +23,7 @@ type Invitation = {
   status: string;
   expiresAt: string;
 };
+type PendingProfile = { id: string; displayName: string; slug: string };
 const path = "/business/memberships/invitations";
 
 export function Invitations() {
@@ -45,6 +46,7 @@ function InvitationManager({ owner }: { owner: boolean }) {
   const list = useRecords<Invitation, PageResult<Invitation>>(path, expire);
   const action = useAction();
   const [message, setMessage] = useState("");
+  const [staffSelected, setStaffSelected] = useState(false);
   const [confirm, setConfirm] = useState<{
     row: Invitation;
     operation: "resend" | "revoke" | "sessions";
@@ -67,12 +69,17 @@ function InvitationManager({ owner }: { owner: boolean }) {
                 const selected = fields.getAll("roles").map(String);
                 if (!selected.length)
                   throw new AuthError(400, "INVALID_AUTH_INPUT");
+                const staffProfileId = field(fields, "staffProfileId");
+                if (selected.includes("STAFF") && !staffProfileId)
+                  throw new AuthError(400, "INVALID_AUTH_INPUT");
                 await write(path, {
                   email: field(fields, "email"),
                   displayName: field(fields, "displayName"),
                   roles: selected,
+                  ...(selected.includes("STAFF") && { staffProfileId }),
                 });
                 form.reset();
+                setStaffSelected(false);
                 setMessage("Invitation created.");
                 await list.load();
               })
@@ -93,14 +100,24 @@ function InvitationManager({ owner }: { owner: boolean }) {
               <legend>Roles</legend>
               {roles.map((role) => (
                 <label key={role} className="row">
-                  <input name="roles" type="checkbox" value={role} />
+                  {role === "STAFF" ? (
+                    <input
+                      name="roles"
+                      type="checkbox"
+                      value={role}
+                      checked={staffSelected}
+                      onChange={(event) =>
+                        setStaffSelected(event.target.checked)
+                      }
+                    />
+                  ) : (
+                    <input name="roles" type="checkbox" value={role} />
+                  )}
                   {role.charAt(0) + role.slice(1).toLowerCase()}
                 </label>
               ))}
             </fieldset>
-            <p className="muted">
-              Staff access requires an active linked staff profile.
-            </p>
+            {staffSelected && <PendingProfilePicker />}
             <button disabled={action.disabled}>Send invitation</button>
           </form>
         </section>
@@ -249,6 +266,57 @@ function InvitationManager({ owner }: { owner: boolean }) {
         </p>
       )}
       <Feedback action={action} />
+    </div>
+  );
+}
+
+function PendingProfilePicker() {
+  const { expire } = useAccount();
+  const profiles = useRecords<PendingProfile, PageResult<PendingProfile>>(
+    "/admin/staff?status=PENDING",
+    expire,
+  );
+  return (
+    <div className="stack">
+      <label>
+        Pending staff profile
+        <select name="staffProfileId" defaultValue="" required>
+          <option value="">Select a profile</option>
+          {profiles.data?.items.map((profile) => (
+            <option key={profile.id} value={profile.id}>
+              {profile.displayName} ({profile.slug})
+            </option>
+          ))}
+        </select>
+      </label>
+      {profiles.loading && <p role="status">Loading staff profiles…</p>}
+      {profiles.error ? (
+        <>
+          <p role="alert">{explain(profiles.error)}</p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void profiles.load()}
+          >
+            Retry staff lookup
+          </button>
+        </>
+      ) : profiles.data?.items.length === 0 ? (
+        <p className="muted">
+          Create a pending staff profile before sending a staff invitation.
+        </p>
+      ) : profiles.data?.nextCursor ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={profiles.loading}
+          onClick={() =>
+            void profiles.load(profiles.data?.nextCursor ?? undefined)
+          }
+        >
+          Load more staff profiles
+        </button>
+      ) : null}
     </div>
   );
 }

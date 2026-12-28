@@ -28,6 +28,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import type { Request, Response } from 'express';
 import { Types } from 'mongoose';
@@ -95,6 +96,11 @@ class VerificationTokenDto {
 }
 
 class InvitationDto extends VerificationEmailDto {
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsString()
+  @Matches(/^[a-f0-9]{24}$/i)
+  staffProfileId?: string;
+
   @Transform(trim)
   @IsString()
   @MinLength(2)

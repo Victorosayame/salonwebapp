@@ -546,6 +546,49 @@ test("B10 uses the projected membership ID for admin revocation", async ({
   expect(requested).toBe(true);
 });
 
+test("staff invitation submits the selected pending profile", async ({
+  page,
+}) => {
+  const id = "f".repeat(24);
+  let submitted = false;
+  await simulate(page, ({ path, method, header, payload }) => {
+    if (path === "/auth/me") return { body: account() };
+    if (path === "/auth/csrf") return { body: csrf };
+    if (path === "/admin/staff?status=PENDING")
+      return {
+        body: {
+          items: [
+            {
+              id,
+              displayName: "Sample Professional",
+              slug: "sample-professional",
+            },
+          ],
+          nextCursor: null,
+        },
+      };
+    expect(path).toBe("/business/memberships/invitations");
+    if (method === "GET") return { body: { items: [], nextCursor: null } };
+    expect(header).toBe(csrf.csrfToken);
+    expect(payload).toEqual({
+      email: "staff@example.test",
+      displayName: "Sample Professional",
+      roles: ["STAFF"],
+      staffProfileId: id,
+    });
+    submitted = true;
+    return { status: 201, body: {} };
+  });
+  await page.goto("/dashboard/settings/invitations");
+  await page.getByRole("checkbox", { name: "Staff" }).check();
+  await page.getByLabel("Pending staff profile").selectOption(id);
+  await page.getByLabel("Display name").fill("Sample Professional");
+  await page.getByLabel("Email address").fill("staff@example.test");
+  await page.getByRole("button", { name: "Send invitation" }).click();
+  await expect(page.getByText("Invitation created.")).toBeVisible();
+  expect(submitted).toBe(true);
+});
+
 test("B12 provides keyboard access at a mobile viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/login");

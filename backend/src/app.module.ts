@@ -10,6 +10,7 @@ import { AuthModule } from './auth/auth.module';
 import { CorePersistenceModule } from './core/core-persistence.module';
 import { validateEnvironment } from './database/environment';
 import { CatalogueModule } from './services/catalogue.module';
+import { StaffModule } from './staff/staff.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { CatalogueModule } from './services/catalogue.module';
     CorePersistenceModule,
     AuthModule,
     CatalogueModule,
+    StaffModule,
   ],
   controllers: [AppController],
   providers: [AppService],

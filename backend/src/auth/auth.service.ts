@@ -21,6 +21,10 @@ import {
 } from '../core/core.enums';
 import { runTransactionWithRetry } from '../core/transaction';
 import { trustedBusinessContext } from '../core/trusted-business-context';
+import {
+  lockPendingProfile,
+  StaffProfile,
+} from '../staff/staff-profile.schema';
 import { MembershipRepository } from '../memberships/membership.repository';
 import type { MembershipDocument } from '../memberships/membership.schema';
 import { UserRepository } from '../users/user.repository';
@@ -326,7 +330,15 @@ export class AuthService {
       );
     if (
       membership.roles.includes(MembershipRole.Staff) &&
-      (!membership.staffProfileId || invitation)
+      (!membership.staffProfileId ||
+        (invitation &&
+          !(await this.connection
+            .model<StaffProfile>(StaffProfile.name)
+            .exists({
+              _id: membership.staffProfileId,
+              businessId: business._id,
+              status: 'PENDING',
+            }))))
     )
       throw authError(
         403,
@@ -1430,12 +1442,26 @@ export class AuthService {
     if (invitationId) {
       if (
         membership.status !== MembershipStatus.Invited ||
-        membership.roles.includes(MembershipRole.Staff) ||
         !(await this.eligibleInvitation(user, membership, invitationId)
           .session(session)
           .exec())
       )
         throw authenticationRequired();
+      if (
+        membership.roles.includes(MembershipRole.Staff) &&
+        (!membership.staffProfileId ||
+          !(await lockPendingProfile(
+            this.connection,
+            businessId,
+            membership.staffProfileId,
+            session,
+          )))
+      )
+        throw authError(
+          403,
+          'STAFF_PROFILE_REQUIRED',
+          'A pending staff profile is required.',
+        );
     } else if (membership.status !== MembershipStatus.Active) {
       throw authenticationRequired();
     }
@@ -1527,6 +1553,22 @@ export class AuthService {
     const scope = trustedBusinessContext(membership.businessId);
     let current = membership;
     if (invitationId) {
+      if (
+        membership.roles.includes(MembershipRole.Staff) &&
+        (!membership.staffProfileId ||
+          !(await lockPendingProfile(
+            this.connection,
+            membership.businessId,
+            membership.staffProfileId,
+            session,
+            user._id,
+          )))
+      )
+        throw authError(
+          403,
+          'STAFF_PROFILE_REQUIRED',
+          'A pending staff profile is required.',
+        );
       const filter = this.eligibleInvitation(
         user,
         membership,
