@@ -202,3 +202,7 @@ Extend the onboarding harness's fixed 46 checks to assert the original subset pl
 ## Approved Phase 1 direction
 
 Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.
+
+## Phase 2 implementation
+
+Advisory availability and deterministic professional selection are implemented. The [Phase 2 report](spec-0006-phase-2-implementation.md) records the request contract, technical limits, unchanged 57 index baseline and Phase 3 handoff. Appointment and reservation writes remain outside Phase 2.

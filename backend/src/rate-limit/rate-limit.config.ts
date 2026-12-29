@@ -1,6 +1,7 @@
 import ipaddr from 'ipaddr.js';
 
 const defaults = {
+  availability: [60, 60],
   login: [5, 60],
   registration: [3, 60],
   passwordRecovery: [3, 900],

@@ -68,6 +68,8 @@ Administrative policy is centred on `OWNER`, `MANAGER`, and `STAFF`. The persist
 
 ## Customer privacy
 
+The public availability endpoint uses the configured active business and rejects client business identifiers. It projects public staff, service, timing and deposit fields only. Availability uses the existing RateLimitService with the `availability` policy and trusted ingress configuration. Current default is 60 requests per IP per minute, overridable through the existing policy configuration. Booking collections receive no writes from this endpoint. Rate admission still updates its existing counter store.
+
 For SPEC 0006, a guest reference locates an appointment. Access requires its signed, versioned, unexpired grant. A registered customer must prove ownership through the current scoped session. Contact equality never links identities. Treat public retry keys as private credentials. Redact them and both appointment and hold tokens from logs and traces. Send proof in headers and apply CSRF protection to cookie authenticated writes. See [SPEC 0006](../specs/0006-appointment-engine-slot-reservations.md#security-requirements).
 - Guest booking must not expose customer records.
 - Booking lookup requires secure verification or authenticated ownership.

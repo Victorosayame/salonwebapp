@@ -1,7 +1,7 @@
 # SPEC 0006: Appointment Engine and Slot Reservations
 
 **Date:** 2026-11-30
-**Status:** Phase 1 foundation implemented and verified. Later phases remain pending. Stage A accepted.
+**Status:** Phase 1 persistence and Phase 2 advisory availability implemented. Transactional booking remains pending. Stage A accepted.
 **Architecture decision:** Existing decisions remain accepted. Proposed additions are in the [readiness report](../verification/spec-0006-readiness.md).
 **Depends on:** SPEC 0002, SPEC 0003, SPEC 0004 and SPEC 0005
 
@@ -401,3 +401,5 @@ This specification was previously SPEC 0012. It supersedes the former SPEC 0006 
 Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.
 
 Phase 1 evidence is in the [implementation report](../verification/spec-0006-phase-1-implementation.md). Full booking acceptance remains pending.
+
+Phase 2 implements advisory availability and deterministic professional selection. The public endpoint accepts ordered `serviceIds`, inclusive `fromDate` and `toDate` and a specific profile or `staffSelection=ANY`. It evaluates full service timing, calendars, logical hold expiry, BOOKED rows and appointment overlaps. It never acquires slots. [Phase 2 evidence](../verification/spec-0006-phase-2-implementation.md) records the contract, technical limits and Phase 3 handoff. Full transactional booking acceptance remains pending.

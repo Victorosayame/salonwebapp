@@ -63,13 +63,15 @@ These are planned SPEC 0006 contracts. Public creation uses `ONLINE`. Protected 
 
 | Method | Route | Key input | Key output | Key errors |
 |---|---|---|---|---|
-| `GET` | `/public/availability` | Service ids, local date range up to 31 days, and either a staff profile id or `ANY` | Available UTC starts, local labels, timezone, and the actual eligible staff profile id | `400 INVALID_DATE_RANGE`, `404`, `422` |
+| `GET` | `/public/availability` | Service ids, local date range up to 31 days, and either a staff profile id or `ANY` | Available UTC starts, local labels, timezone, and the actual eligible staff profile id | `400 INVALID_DATE_RANGE`, `400 INVALID_AVAILABILITY_INPUT`, `404`, `429`, `503` |
 | `POST` | `/public/appointment-holds` | `Idempotency-Key`, service ids, specific staff profile id or `ANY`, start | Actual staff profile id, reservation id, signed hold token, expiry | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
 | `DELETE` | `/public/appointment-holds/:reservationId` | `X-Booking-Hold-Token` | Release acknowledgement | `401 INVALID_HOLD_TOKEN`, `404` |
 | `POST` | `/public/appointments` | `Idempotency-Key`, signed hold token or direct booking data with specific staff or `ANY`, customer contact | Actual staff profile id, reference, signed guest token, status, totals, deposit requirement | `409 BOOKING_SLOT_UNAVAILABLE`, `409 IDEMPOTENCY_CONFLICT`, `422` |
 | `GET` | `/public/appointments/:reference` | `X-Appointment-Access-Token` or authenticated ownership | Limited appointment status | `401 INVALID_APPOINTMENT_TOKEN`, `404` |
 
 Availability is advisory. The create or hold operation owns the conflict decision through the unique slot reservation index.
+
+SPEC 0006 Phase 2 implements availability using `serviceIds` as an ordered comma separated list or repeated query values, `fromDate` and `toDate` as inclusive local dates, and exactly one of `staffProfileId` or `staffSelection=ANY`. Up to 16 services and 31 dates are accepted. The response contains `advisory`, `generatedAt`, `timezone`, `currency` and `slots`. Each start includes its actual professional, candidate specific ordered service durations, fixed prices, buffers, resolved deposit terms, service and occupied UTC bounds, local labels and totals. Unavailable catalogue references return 404. No qualifying professional or starts returns an empty list. Invalid input returns 400, rate exhaustion returns 429 with Retry-After, and workload limits return 503 without partial results. Responses are not cached. See the [Phase 2 report](../verification/spec-0006-phase-2-implementation.md) for limits and evidence.
 
 Guest contact requires name and phone. Email is optional. A guest appointment does not create a user. Creation returns a signed guest access token. Its payload uses the appointment id, business id, access version, and expiry. Guest access expires 30 days after appointment end. Revocation increases the stored version. Idempotent replay reissues only the active, unexpired original grant. Treat the guest `Idempotency-Key` as a private credential and redact it at every boundary.
 

@@ -73,6 +73,8 @@ Hold creation, release, conversion, direct booking, cancellation and reschedulin
 
 The unique index on `{ businessId, staffProfileId, slotStartAt }` is the final concurrency control. Availability queries improve the user experience but do not guarantee ownership of a slot.
 
+SPEC 0006 Phase 2 provides a read only availability module. A trusted business reader resolves catalogue, linked active staff identities, schedules and occupied intervals. A pure calculation reuses effective working windows and returns advisory starts in deterministic professional order. Live holds block only before expiry, and BOOKED rows remain independent of hold expiry. An appointment overlap fallback conservatively protects occupied spans. The endpoint performs no booking writes or transactional allocation. [Phase 2 implementation](../verification/spec-0006-phase-2-implementation.md).
+
 Provider calls and notification delivery occur after commit. Appointment and payment history entries carry stable event ids. A later notification integration creates one intent from that event in the same business transaction, then a leased delivery worker calls the provider outside the transaction.
 
 Manual payment recording and verified webhook processing create the payment record, update appointment payment counters, update original payment refund counters when applicable, and apply any resulting appointment confirmation transition in one transaction.
