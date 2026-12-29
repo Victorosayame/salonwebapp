@@ -9,6 +9,7 @@ import { authModels } from '../auth/auth.schemas';
 import { RateLimitSchema } from '../rate-limit/rate-limit.schema';
 import { CatalogueServiceSchema } from '../services/service.schema';
 import { StaffProfileSchema } from '../staff/staff-profile.schema';
+import { StaffScheduleSchema } from '../scheduling/staff-schedule.schema';
 
 type Database = NonNullable<Connection['db']>;
 type IndexMode = 'create' | 'verify';
@@ -249,6 +250,19 @@ export function staffIndexManifest() {
     {
       collection: StaffProfileSchema.get('collection'),
       indexes: declaredIndexes(StaffProfileSchema),
+    },
+  ];
+}
+
+export function manageScheduleIndexes(db: Database, mode: IndexMode) {
+  return manageIndexes(db, mode, [StaffScheduleSchema]);
+}
+
+export function scheduleIndexManifest() {
+  return [
+    {
+      collection: StaffScheduleSchema.get('collection'),
+      indexes: declaredIndexes(StaffScheduleSchema),
     },
   ];
 }

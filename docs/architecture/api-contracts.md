@@ -193,6 +193,8 @@ The browser uses `GET /auth/csrf?kind=challenge` for challenge actions after rel
 | `PUT` | `/admin/staff/:id/services/:serviceId` | Manager | Upsert an assignment with `durationMinutes`, optional `isActive`, and the current profile `If-Match` value |
 | `GET` | `/admin/staff/:id/schedule` | Staff with permission | Read a schedule |
 | `PUT` | `/admin/staff/:id/schedule` | Manager | Replace a validated schedule using `If-Match: "schedule-<version>"` |
+| `GET` | `/admin/business/hours` | Manager | Read seven weekly days, date closures, timezone, and hours ETag |
+| `PUT` | `/admin/business/hours` | Manager | Replace weekly hours and closures using `If-Match: "business-hours-<version>"` |
 | `GET` | `/admin/customers` | Receptionist | Aggregate registered and guest customer history |
 | `GET` | `/admin/payments` | Manager | List payment records |
 | `POST` | `/admin/payments` | Receptionist | Record a verified manual payment |
@@ -214,6 +216,9 @@ Exact role permissions remain server side policy decisions in the owning specifi
 | Change status | `If-Match: "appointment-<eventVersion>"`; target status; controlled reason when required | New status; event id; event version; `updatedAt` | `403`, `404`, `409 APPOINTMENT_VERSION_CONFLICT`, `409 INVALID_APPOINTMENT_TRANSITION`, `422` |
 | Reschedule | `If-Match: "appointment-<eventVersion>"`; new staff id or start; controlled override reason when used | Updated interval; staff snapshot; event id; event version | `403`, `404`, `409 BOOKING_SLOT_UNAVAILABLE`, `409 APPOINTMENT_VERSION_CONFLICT`, `422` |
 | Replace schedule | `If-Match`; timezone; weekly rules; breaks; exceptions; effective local date | New version; normalized schedule | `400`, `403`, `404`, `409 SCHEDULE_VERSION_CONFLICT`, `409 SCHEDULE_HAS_FUTURE_APPOINTMENTS`, `422` |
+| Replace business hours | `If-Match`; seven ISO weekdays in `openingHours`; dated `closures` | New hours version and ETag | `400`, `401`, `403`, `404`, `409 BUSINESS_HOURS_VERSION_CONFLICT`, `422` |
+
+Staff schedule detail returns version zero and `configured: false` before setup. Both replacements require session CSRF. The staff effective date must equal the current local date in the business timezone. A linked active STAFF membership can read only its own schedule. Reasons may appear in protected staff schedule responses. Public directory and opening hours responses do not expose them. The confirmed appointment conflict belongs to SPEC 0006.
 | Record manual payment | `Idempotency-Key`; appointment id; kind; integer amount kobo; method; optional safe note | Payment id; status; appointment paid, refunded, and balance totals | `403`, `404`, `409 IDEMPOTENCY_CONFLICT`, `409 PAYMENT_BALANCE_CONFLICT`, `422` |
 | Record refund | `Idempotency-Key`; original payment id; integer amount kobo; controlled reason | Refund id; status; remaining refundable amount; appointment balance | `403`, `404`, `409 REFUND_AMOUNT_CONFLICT`, `422` |
 | Submit review | Appointment reference; signed guest token header or authenticated ownership; integer rating; plain text comment | Review id and `PENDING` status | `401`, `404`, `409 REVIEW_ALREADY_EXISTS`, `422`, `429` |

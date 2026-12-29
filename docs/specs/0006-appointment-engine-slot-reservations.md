@@ -141,7 +141,7 @@ The appointment interval index supports schedules and search. It does not preven
 3. Selected services are ordered and nonempty.
 4. Assignment durations and service buffers align to 15 minutes.
 5. Appointment and occupied boundaries align to 15 minutes.
-6. Appointment time must fall inside the resolved business and staff schedule. The transaction rechecks the expected schedule version and conditionally increments its reservation fence.
+6. Appointment time must fall inside the resolved business and staff schedule. Within the same transaction, acquire the business document, verified user, active membership and selected staff schedule write fences in that order. Re-read and revalidate all authoritative booking inputs under those writes before reserving slots.
 7. Booking notice, horizon, and cancellation rules use the appointment timezone snapshot.
 8. `subtotalKobo` equals the sum of snapshot prices.
 9. Deposit amount uses the service override or business default and integer arithmetic.
@@ -196,10 +196,12 @@ For every 15 minute instant from `occupiedStartAt` inclusive to `occupiedEndAt` 
 
 ## Temporary hold flow
 
+Use the [write fence coverage matrix](../verification/spec-0005-phase-3-implementation.md#write-fence-coverage) for hold, conversion, direct creation and rescheduling. All listed fences are actual MongoDB writes. Apply the same order, with any same-type documents sorted by ObjectId, and rely on the established transient transaction and ambiguous commit retry handling. Client schedule ETags do not change when a booking advances an internal fence. Before enabling the booking engine, define how incompatible confirmed appointments are reported and resolved. Schedule mutations must never silently cancel, move, or rewrite a confirmed appointment.
+
 1. Validate catalogue, the specific or `ANY` staff selection, assignment durations, schedule, notice, and horizon.
 2. Derive every slot key.
 3. Start a transaction.
-4. Recheck the schedule version and conditionally increment its reservation fence.
+4. Take the approved business, user, membership, and schedule writes in order and revalidate the held inputs.
 5. Delete matching expired holds where `expiresAt <= now`.
 6. Insert all `HOLD` slot records with one reservation id, idempotency key, exact request fingerprint, token version, and expiry. Mark only the earliest slot as the idempotency anchor.
 7. Commit and return the reservation id, reproducible signed token, and expiry.
@@ -212,7 +214,7 @@ For direct creation:
 
 1. Validate all source records outside the transaction for fast feedback.
 2. Start a transaction and read the source records needed for authoritative snapshots, including the selected professional's active assignments.
-3. Recheck the schedule version and conditionally increment its reservation fence.
+3. Take the approved business, user, membership, and schedule writes in order and revalidate the current booking inputs.
 4. Delete matching expired holds.
 5. Generate the appointment ObjectId in application memory.
 6. Insert all `BOOKED` slot reservations with that appointment id.
@@ -224,7 +226,7 @@ For hold conversion:
 1. Start a transaction.
 2. Verify the signed token and load every hold record through the reservation id.
 3. Confirm the full expected slot set, exact request fingerprint, and unexpired `HOLD` state.
-4. Revalidate the current schedule and conditionally increment its reservation fence.
+4. Take all required writes in the approved order and revalidate the current booking inputs and schedule.
 5. Create the appointment.
 6. Change all hold records to `BOOKED`, set appointment id, and clear expiry. Retain the request fingerprint and idempotency anchor for safe replay lookup.
 7. Commit.
@@ -248,7 +250,7 @@ Payment refund policy is separate. Cancelling an appointment never silently chan
 2. Derive old and new service timing and slot sets. When staff changes, recompute `endAt`, occupied boundaries, and each duration snapshot from the target assignments.
 3. Start a transaction.
 4. Load the appointment in its expected current state.
-5. Recheck the target schedule version and conditionally increment its reservation fence.
+5. Take all required writes for the target professional in the approved order and revalidate the target booking inputs and schedule.
 6. Delete only old slot keys outside the new set.
 7. Insert only new slot keys outside the old set. Keep keys already owned by this appointment and group new slots under the existing reservation id.
 8. Append the old interval and staff to schedule history.
@@ -347,6 +349,7 @@ Changing selected services is not a reschedule. It requires a separately specifi
 19. Test simultaneous hold requests that reuse one idempotency key for matching and different slot sets.
 20. Test specific and `ANY` selection, deterministic ordering, bounded fallback after a slot race, and idempotent replay preserving the original professional.
 21. Test two profiles with different assignment durations for one service and a staff changing reschedule that recalculates timing while preserving price.
+22. Test actual booking transactions against business closure, catalogue and assignment changes, membership suspension and revocation, and global user deactivation. Exercise both commit orderings and prove retries read current eligibility. Also verify that schedule edits do not silently affect confirmed appointments.
 
 ## Dependencies
 

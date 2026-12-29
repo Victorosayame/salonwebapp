@@ -165,6 +165,17 @@ export class OpeningDay {
 const OpeningDaySchema = SchemaFactory.createForClass(OpeningDay);
 
 @Schema({ _id: false, strict: 'throw' })
+export class BusinessClosure {
+  @Prop({ type: String, required: true })
+  date!: string;
+
+  @Prop({ type: [LocalTimeIntervalSchema], required: true, default: [] })
+  intervals!: LocalTimeInterval[];
+}
+
+const BusinessClosureSchema = SchemaFactory.createForClass(BusinessClosure);
+
+@Schema({ _id: false, strict: 'throw' })
 export class BookingSettings {
   @Prop({
     type: String,
@@ -306,6 +317,12 @@ export class Business {
     },
   })
   openingHours!: OpeningDay[];
+
+  @Prop({ type: [BusinessClosureSchema], default: [] })
+  closures!: BusinessClosure[];
+
+  @Prop({ type: Number, default: 0, min: 0, validate: Number.isSafeInteger })
+  hoursVersion!: number;
 
   @Prop({ type: BookingSettingsSchema, required: true, default: () => ({}) })
   bookingSettings!: BookingSettings;

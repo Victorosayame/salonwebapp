@@ -193,7 +193,7 @@ Collection name: `staffSchedules`. This model is implemented in Phase 3.
 | `createdAt` | Date | yes | UTC timestamp |
 | `updatedAt` | Date | yes | UTC timestamp |
 
-Exceptions remain embedded and bounded. Types are `DAY_OFF` and `CUSTOM_HOURS`. A custom hours exception replaces the recurring rule for its local date.
+Exceptions remain embedded and bounded. A local date supports one `DAY_OFF`, `CUSTOM_HOURS`, or `TIME_OFF` rule. A full day off uses empty intervals, custom hours replace the recurring working windows for the date, and time off subtracts one or more intervals. Business opening hours still bound custom hours. Existing recurring breaks and applicable closures subtract from the resulting windows. Business date closures are embedded in `businesses.closures`. An empty closure interval list closes the entire date.
 
 ## Indexes and migrations
 
@@ -256,7 +256,7 @@ Planned profile indexes are unique `{ businessId: 1, slug: 1 }`, `{ businessId: 
 
 ## Schedule calculation contract
 
-For a requested business local date, Phase 3 will:
+For a requested business local date, the scheduling service:
 
 1. Load the active business and its opening hours.
 2. Load the active professional, active linked staff membership, active service, and active assignment.
@@ -269,7 +269,9 @@ For a requested business local date, Phase 3 will:
 
 Intervals are half open. ISO Monday is 1 and Sunday is 7. Starts, ends, and breaks use 15 minute boundaries. `24:00` is allowed only as an end. Overnight input is rejected. Empty or missing schedules fail closed. SPEC 0005 does not promise an available slot.
 
-No new timezone dependency is approved for Phase 1. Phase 3 must stop for approval before adding `@js-temporal/polyfill` or choose an implementation using already installed runtime facilities that satisfies all timezone acceptance cases.
+Phase 3 uses Node's built-in `Intl.DateTimeFormat` to resolve business local dates and UTC instants. The date-specific eligibility check rejects any occupied segment that crosses a gap or ambiguous wall time. SPEC 0006 owns acceptance of explicit offsets in booking requests. Recurring replacements take effect on the current business-local date. A different effective date returns `422 INVALID_WORKING_HOURS`. Dated closures and time off support future exceptions without preserving prior recurring versions.
+
+Schedule and business hours updates use a real transactional business write before writing the selected schedule. Staff schedule revisions and business hours versions serve ETags. Booking fence increments do not change these client-facing versions. The [booking fence coverage matrix](../verification/spec-0005-phase-3-implementation.md#write-fence-coverage) defines the required business, user, membership, and schedule writes for SPEC 0006.
 
 ## API contracts
 
@@ -298,7 +300,7 @@ Phase 1 does not add public catalogue endpoints because public booking eligibili
 | `PUT` | `/admin/staff/:id/services/:serviceId` | Versioned update of one assignment with `durationMinutes` and optional `isActive`. The `If-Match` tag is the current staff profile ETag. | Owner or manager |
 | `GET` | `/admin/staff/:id/schedule` | Read schedule | Owner, manager, or linked staff self |
 | `PUT` | `/admin/staff/:id/schedule` | Replace schedule using `If-Match` | Owner or manager |
-| `GET`, `PUT` | `/admin/business/hours` | Read or replace business opening hours | Owner or permitted manager |
+| `GET`, `PUT` | `/admin/business/hours` | Read or replace weekly business hours and dated closures. Replace with `If-Match: "business-hours-<version>"`. | Owner or manager |
 
 The existing `POST /business/memberships/invitations` remains the only invitation creation route. Phase 2 extends its validated STAFF request with `staffProfileId`; it does not create a second onboarding route.
 
@@ -376,6 +378,7 @@ Run all quality gates, live additive migration verification, regression checks, 
 | `AC-08` | Weekly windows, breaks, exceptions, weekdays, boundaries, and invalid overlaps are deterministic. | Pure schedule unit tests | 3 |
 | `AC-09` | Effective windows intersect business and staff hours and subtract closures and time off. | Deterministic interval unit fixtures | 3 |
 | `AC-10` | Concurrent schedule writes reject stale versions and future booking writes share the reservation fence. | Atlas stale write and rollback tests; booking race remains explicitly deferred to SPEC 0006 | 3 and SPEC 0006 |
+| `AC-15` | Recurring replacements only take effect on the current business local date. Eligibility rejects working intervals that cannot be resolved unambiguously on the 15-minute UTC grid. | Retaining HTTP tests reject future and retrospective dates. Domain tests cover Lagos midnight, daylight saving gaps and repeated times. | 3 |
 | `AC-11` | Management and staff self routes enforce session, CSRF, role, tenant, and safe projection rules. | HTTP authorization matrix and sensitive field assertions | 1 onward |
 | `AC-12` | Deactivation and reactivation keep stable ids and do not remove referenced history. | Persistence lifecycle tests; appointment and payment reference proof remains in SPEC 0006 and 0007 | 1 onward |
 | `AC-13` | Additive migrations preserve all 39 baseline definitions and both original checksums. | Manifest unit tests and retaining Atlas preflight, apply, replay, mismatch, and postflight assertions | 1 onward |
@@ -434,7 +437,7 @@ The retaining suite must clean only its run owned category and service fixtures.
 ## Deferred decisions
 
 1. Image storage provider and transformations.
-2. Timezone implementation dependency for Phase 3.
+2. Explicit offset booking requests and handling of confirmed appointments affected by schedule changes remain in SPEC 0006.
 3. Retention of past embedded schedule exceptions.
 4. Overnight schedules, service variants, add ons, and non staff capacity.
 5. SPEC 0007 rating moderation, visibility, submission period, and aggregation rules.

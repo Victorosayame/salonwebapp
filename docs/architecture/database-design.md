@@ -80,6 +80,8 @@ Mongoose schemas use explicit collection names, `strict: "throw"`, timestamps, e
 | `branding` | object | yes | Public logo and image URLs, colours, and display text |
 | `serviceCategories` | array | yes | Embedded category subdocuments with stable ObjectId, name, slug, description, order, lifecycle, deactivation time, and optimistic version |
 | `openingHours` | array | yes | Weekly business opening intervals in local wall clock time |
+| `closures` | array | yes | Bounded business-local date closures. Empty intervals mean all day. |
+| `hoursVersion` | integer | yes | Zero for the initial hours, incremented when hours or closures change |
 | `bookingSettings` | object | yes | Confirmation mode, notice limits, booking horizon, cancellation rules, and `slotIntervalMinutes: 15` |
 | `depositSettings` | object | yes | Default deposit policy and allowed manual methods |
 | `notificationSettings` | object | yes | Enabled channels and sender configuration references |
@@ -198,12 +200,12 @@ Public discovery resolves the active profile, verified user and active STAFF mem
 | `timezone` | string | yes | Must match the business timezone in the first release |
 | `weeklyRules` | array | yes | Day number and nonoverlapping local time intervals |
 | `breaks` | array | yes | Recurring local time intervals by day |
-| `exceptions` | array | yes | Local date with `DAY_OFF` or `CUSTOM_HOURS` and optional intervals |
+| `exceptions` | array | yes | Local date with `DAY_OFF`, `CUSTOM_HOURS`, or `TIME_OFF`, with intervals where applicable |
 | `effectiveFromLocalDate` | string | yes | `YYYY-MM-DD` business local date |
 | `version` | integer | yes | Increased for optimistic concurrency |
 | `reservationFence` | integer | yes | Increased by booking transactions to contend with schedule edits |
 
-The unique index is `{ businessId: 1, staffProfileId: 1 }`. Availability is the intersection of business hours, staff working intervals, service eligibility, notice rules, and unreserved appointment slots. A booking transaction conditionally increments `reservationFence` after reading the expected schedule version. A schedule update checks future booked slots and rejects a change that would make them invalid.
+The unique index is `{ businessId: 1, staffProfileId: 1 }`. Phase 3 schedule replacements write both the business and schedule documents, incrementing the schedule revision. SPEC 0006 takes actual writes on the business, selected user, membership and schedule before revalidating the booking inputs and claiming slots. The booking write increments `reservationFence` separately from the schedule revision. SPEC 0006 must protect existing confirmed appointments before enabling appointment writes.
 
 ## Appointments
 
@@ -403,7 +405,7 @@ The API accepts an ISO 8601 instant with an offset or a local date and time plus
 
 Weekdays use ISO numbering, Monday is 1 and Sunday is 7. Intervals are half open, with the start included and the end excluded. `24:00` is allowed only as an interval end and normalizes to the next local midnight. Overnight intervals remain outside the first release.
 
-Node.js 24 in the current repository does not expose Temporal as a runtime global. Implementation should add `@js-temporal/polyfill` to the backend for IANA timezone conversion and reject nonexistent local times. Repeated local times require an explicit offset choice at the API boundary.
+Phase 3 uses Node's built-in `Intl` for IANA timezone conversion. The date-specific schedule eligibility check fails closed at missing or repeated wall times. SPEC 0006 owns explicit offset validation at the booking API boundary.
 
 Availability generation must handle invalid or repeated local times even though `Africa/Lagos` currently has no daylight saving change. Appointment records retain the timezone snapshot used at creation.
 

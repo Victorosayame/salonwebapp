@@ -42,6 +42,9 @@ import {
 import { isolatedTestDatabaseName } from './test-database-name';
 import { barrier } from './transaction-barrier';
 import { StaffModule } from '../src/staff/staff.module';
+import { SchedulingModule } from '../src/scheduling/scheduling.module';
+import { SchedulingService } from '../src/scheduling/scheduling.service';
+import { businessLocalDate } from '../src/scheduling/working-time';
 import { OwnershipLifecycleService } from '../src/core/ownership-lifecycle.service';
 import { MembershipRole, MembershipStatus } from '../src/core/core.enums';
 import { trustedBusinessContext } from '../src/core/trusted-business-context';
@@ -49,7 +52,8 @@ import { UserRepository } from '../src/users/user.repository';
 import type { MigrationRecord } from '../src/database/migration-record';
 
 const uri = process.env.AUTH_PERSISTENCE_TEST_MONGODB_URI;
-const phaseTwo = process.env.STAFF_PHASE2_ATLAS === '1';
+const phaseThree = process.env.SCHEDULING_PHASE3_ATLAS === '1';
+const phaseTwo = phaseThree || process.env.STAFF_PHASE2_ATLAS === '1';
 if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
   throw new Error('An authorized test URI is required.');
 
@@ -75,6 +79,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
     let admin: ReturnType<typeof credential>;
     let ownership: OwnershipLifecycleService;
     let usersRepository: UserRepository;
+    let scheduling: SchedulingService;
 
     const settings = (businessSlug: string, email: string) => ({
       business: {
@@ -143,6 +148,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           }),
           AuthModule,
           StaffModule,
+          SchedulingModule,
         ],
       })
         .overrideProvider(ConfigService)
@@ -159,6 +165,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         .compile();
       ownership = fixture.get(OwnershipLifecycleService);
       usersRepository = fixture.get(UserRepository);
+      scheduling = fixture.get(SchedulingService);
       app = fixture.createNestApplication<NestExpressApplication>({
         logger: false,
       });
@@ -186,6 +193,16 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       if (phaseTwo) {
         const records = db.collection<MigrationRecord>(migrationCollection);
         const before = await records.find().sort({ migrationId: 1 }).toArray();
+        if (phaseThree) {
+          expect(
+            await deployDatabaseIndexes(
+              db,
+              'verify',
+              'schedule-baseline',
+              'staff-baseline',
+            ),
+          ).toEqual({ verified: 45, created: 0 });
+        }
         expect(
           await deployDatabaseIndexes(
             db,
@@ -194,7 +211,9 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             'catalogue-baseline',
           ),
         ).toEqual({ verified: 42, created: 0 });
-        expect(before.map(({ migrationId }) => migrationId)).toEqual(
+        expect(
+          before.slice(0, 4).map(({ migrationId }) => migrationId),
+        ).toEqual(
           before.length === 3
             ? [
                 '0001-core-indexes',
@@ -212,17 +231,46 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           db,
           'create',
           'staff-phase-two',
+          'staff-baseline',
         );
         expect(applied.verified).toBe(45);
         expect(applied.created).toBeLessThanOrEqual(
           before.length === 3 ? 3 : 0,
         );
         const after = await records.find().sort({ migrationId: 1 }).toArray();
-        expect(after).toHaveLength(4);
+        expect(after.slice(0, 4)).toHaveLength(4);
         expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
         expect(
-          await deployDatabaseIndexes(db, 'create', 'staff-replay'),
+          await deployDatabaseIndexes(
+            db,
+            'create',
+            'staff-replay',
+            'staff-baseline',
+          ),
         ).toEqual({ verified: 45, created: 0 });
+        if (phaseThree) {
+          const result = await deployDatabaseIndexes(
+            db,
+            'create',
+            'schedule-apply',
+          );
+          expect(result).toEqual({
+            verified: 46,
+            created: after.length === 4 ? 1 : 0,
+          });
+          const ledger = await records
+            .find()
+            .sort({ migrationId: 1 })
+            .toArray();
+          expect(ledger.slice(0, 4)).toEqual(after.slice(0, 4));
+          expect(ledger.map(({ migrationId }) => migrationId).at(-1)).toBe(
+            '0005-staff-schedules',
+          );
+          expect(ledger).toHaveLength(5);
+          expect(
+            await deployDatabaseIndexes(db, 'create', 'schedule-replay'),
+          ).toEqual({ verified: 46, created: 0 });
+        }
       }
       migrated = await db
         .collection(migrationCollection)
@@ -255,7 +303,11 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         ])
           await db.collection(collection).deleteMany({ businessId });
         if (phaseTwo) {
-          for (const collection of ['staffProfiles', 'services']) {
+          for (const collection of [
+            'staffProfiles',
+            'services',
+            ...(phaseThree ? ['staffSchedules'] : []),
+          ]) {
             await db.collection(collection).deleteMany({ businessId });
             expect(
               await db.collection(collection).countDocuments({ businessId }),
@@ -288,7 +340,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           db,
           'verify',
           'phase-3-http-postflight',
-          phaseTwo ? 'all' : 'auth-baseline',
+          phaseThree ? 'all' : phaseTwo ? 'staff-baseline' : 'auth-baseline',
         );
       } finally {
         await app?.close();
@@ -1034,6 +1086,157 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         });
         expect(publicStaff.body).not.toHaveProperty('membershipId');
         await http().get(`${base}/public/services/classic-cut`).expect(200);
+        if (phaseThree) {
+          const schedulePath = `${profilePath}/schedule`;
+          const hoursPath = `${base}/admin/business/hours`;
+          const date = businessLocalDate(new Date(), 'Africa/Lagos');
+          const week = (intervals: { start: string; end: string }[]) =>
+            Array.from({ length: 7 }, (_, day) => ({
+              isoWeekday: day + 1,
+              intervals,
+            }));
+          const working = week([
+            { start: '09:00', end: '12:00' },
+            { start: '13:00', end: '17:00' },
+          ]);
+          const params = [
+            local!._id,
+            new Types.ObjectId(staffProfileId),
+            new Types.ObjectId(serviceId),
+            date,
+          ] as const;
+          expect(await scheduling.isStaffServiceEligible(...params, 540)).toBe(
+            false,
+          );
+          const update = (
+            path: string,
+            tag: string,
+            body: object,
+            session = admin,
+            csrf = true,
+          ) => {
+            const call = http()
+              .put(path)
+              .set('Origin', origin)
+              .set('Cookie', session.cookie)
+              .set('If-Match', tag);
+            if (csrf) call.set('X-CSRF-Token', session.csrf);
+            return call.send(body);
+          };
+          const hours = {
+            openingHours: working,
+            closures: [{ date, intervals: [{ start: '10:00', end: '11:00' }] }],
+          };
+          await http().get(hoursPath).expect(401);
+          await http()
+            .get(hoursPath)
+            .set('Cookie', staffSession.cookie)
+            .expect(403);
+          await http()
+            .get(hoursPath)
+            .set('Cookie', admin.cookie)
+            .expect(200)
+            .expect('ETag', '"business-hours-0"');
+          await update(
+            hoursPath,
+            '"business-hours-0"',
+            hours,
+            admin,
+            false,
+          ).expect(403);
+          await update(
+            hoursPath,
+            '"business-hours-0"',
+            hours,
+            staffSession,
+          ).expect(403);
+          await update(hoursPath, '"business-hours-0"', hours)
+            .expect(200)
+            .expect('ETag', '"business-hours-1"');
+          await update(hoursPath, '"business-hours-0"', hours).expect(409);
+          await http()
+            .get(schedulePath)
+            .set('Cookie', staffSession.cookie)
+            .expect(200)
+            .expect('ETag', '"schedule-0"');
+          await http()
+            .get(
+              `${base}/admin/staff/${foreignProfileId.toHexString()}/schedule`,
+            )
+            .set('Cookie', admin.cookie)
+            .expect(404);
+          const schedule = {
+            timezone: 'Africa/Lagos',
+            effectiveFromLocalDate: date,
+            weeklyRules: working,
+            breaks: week([]),
+            exceptions: [
+              {
+                date,
+                kind: 'TIME_OFF',
+                reason: 'Fixture private reason',
+                intervals: [{ start: '13:00', end: '14:00' }],
+              },
+            ],
+          };
+          await update(
+            schedulePath,
+            '"schedule-0"',
+            schedule,
+            staffSession,
+          ).expect(403);
+          await update(schedulePath, '"schedule-0"', {
+            ...schedule,
+            effectiveFromLocalDate: '2099-01-01',
+          }).expect(422);
+          await update(schedulePath, '"schedule-0"', {
+            ...schedule,
+            effectiveFromLocalDate: '2000-01-01',
+          }).expect(422);
+          const writes = await Promise.all([
+            update(schedulePath, '"schedule-0"', schedule),
+            update(schedulePath, '"schedule-0"', schedule),
+          ]);
+          expect(writes.map(({ status }) => status).sort()).toEqual([200, 409]);
+          const beforeStale = await db
+            .collection('businesses')
+            .findOne({ _id: local!._id });
+          await update(schedulePath, '"schedule-0"', schedule).expect(409);
+          const afterStale = await db
+            .collection('businesses')
+            .findOne({ _id: local!._id });
+          expect(afterStale).toEqual(beforeStale);
+          await http()
+            .get(schedulePath)
+            .set('Cookie', staffSession.cookie)
+            .expect(200)
+            .expect('ETag', '"schedule-1"');
+          expect(
+            await db
+              .collection('staffSchedules')
+              .findOne({ staffProfileId: new Types.ObjectId(staffProfileId) }),
+          ).toMatchObject({ version: 1, reservationFence: 0 });
+          expect(await scheduling.isStaffServiceEligible(...params, 540)).toBe(
+            true,
+          );
+          expect(await scheduling.isStaffServiceEligible(...params, 600)).toBe(
+            false,
+          );
+          expect(await scheduling.isStaffServiceEligible(...params, 780)).toBe(
+            false,
+          );
+          expect(await scheduling.isStaffServiceEligible(...params, 1005)).toBe(
+            false,
+          );
+          await http()
+            .get(`${base}/public/staff/professional`)
+            .expect(200)
+            .expect(({ body }) => {
+              expect(JSON.stringify(body)).not.toContain(
+                'Fixture private reason',
+              );
+            });
+        }
         const detail = await http()
           .get(profilePath)
           .set('Cookie', admin.cookie)

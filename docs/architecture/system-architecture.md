@@ -79,7 +79,7 @@ Manual payment recording and verified webhook processing create the payment reco
 
 ## Time and money boundaries
 
-The API converts request date values to UTC before persistence. Recurring schedules remain business local wall clock rules and use the business timezone, initially `Africa/Lagos`. Weekdays use ISO values 1 through 7 and schedule intervals are half open. Backend implementation uses `@js-temporal/polyfill` because the Node.js 24 runtime used by the repository does not expose Temporal as a global.
+The API converts appointment instants to UTC before persistence. Recurring schedules remain business local wall clock rules and use the business timezone, initially `Africa/Lagos`. Weekdays use ISO values 1 through 7 and schedule intervals are half open. Node's built-in `Intl` resolves scheduling eligibility across UTC and local calendar boundaries.
 
 All amounts cross API and persistence boundaries as integer kobo. Percentage settings use integer basis points. The frontend may format naira for display, but it never sends a floating point amount as an authoritative financial value.
 

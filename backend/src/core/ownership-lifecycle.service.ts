@@ -165,7 +165,6 @@ export class OwnershipLifecycleService {
     const notify = await runTransactionWithRetry(
       this.connection,
       async (session) => {
-        await this.users.updateStatus(userId, status, session);
         if (status !== UserStatus.Active) {
           const ownerMemberships =
             await this.memberships.findOwnerMembershipsForUser(userId, session);
@@ -198,17 +197,18 @@ export class OwnershipLifecycleService {
               );
             }
           }
-          if (this.invalidation) {
-            const target = await this.users.findById(userId, session);
-            if (target)
-              return this.invalidation.revoke(
-                { userId },
-                target.emailVerifiedAt
-                  ? (target.emailNormalized ?? null)
-                  : null,
-                session,
-              );
-          }
+        }
+        // Take affected business writes first, then the authoritative identity write.
+        // Concurrent active ownership grants also take the identity write.
+        await this.users.updateStatus(userId, status, session);
+        if (status !== UserStatus.Active && this.invalidation) {
+          const target = await this.users.findById(userId, session);
+          if (target)
+            return this.invalidation.revoke(
+              { userId },
+              target.emailVerifiedAt ? (target.emailNormalized ?? null) : null,
+              session,
+            );
         }
       },
     );

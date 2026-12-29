@@ -11,6 +11,7 @@ import { CorePersistenceModule } from './core/core-persistence.module';
 import { validateEnvironment } from './database/environment';
 import { CatalogueModule } from './services/catalogue.module';
 import { StaffModule } from './staff/staff.module';
+import { SchedulingModule } from './scheduling/scheduling.module';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { StaffModule } from './staff/staff.module';
     AuthModule,
     CatalogueModule,
     StaffModule,
+    SchedulingModule,
   ],
   controllers: [AppController],
   providers: [AppService],
