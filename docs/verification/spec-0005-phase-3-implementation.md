@@ -25,7 +25,7 @@ Business storage adds `closures` and `hoursVersion` with backward-compatible def
 | Business status | Business status lives on the business document. Provisioning inserts it. A future status editor must update that exact tenant document with a real state write in its transaction. There is no status editing route in this phase. |
 | Service pricing, buffers, deposit policy or status | Existing catalogue transaction increments business `catalogueWriteVersion` and saves the service. |
 | Category status | Existing catalogue transaction increments business `catalogueWriteVersion` and saves the embedded category. |
-| Staff profile status | Staff management writes the business then the profile. Invitation activation takes the existing business, identity and membership fences and promotes the pending profile inside the activation transaction. |
+| Staff profile status | Staff management writes the business then the profile. Phase 4 reactivation also writes the linked active user before the profile. Invitation activation takes the existing business, identity and membership fences and promotes the pending profile inside the activation transaction. |
 | Assignment duration and status | Staff assignment writes the business then saves the staff profile and its embedded assignment. |
 | Staff working hours, breaks or leave | Schedule replacement writes the business, then saves the selected staff schedule and increments its ETag revision. |
 | Membership suspension or revocation | Authorization lifecycle writes the business and the exact membership, appends authorization history and invalidates sessions. A future booking also takes the existing membership write fence. |

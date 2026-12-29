@@ -10,6 +10,20 @@ function isAuthPath(request: IncomingMessage): boolean {
   );
 }
 
+function spec0005InputCode(request: IncomingMessage): string | undefined {
+  const path = request.url?.split('?', 1)[0] ?? '';
+  if (
+    /^\/api\/v1\/admin\/(?:business\/hours|staff\/[^/]+\/schedule)\/?$/i.test(
+      path,
+    )
+  )
+    return 'INVALID_SCHEDULE_INPUT';
+  if (/^\/api\/v1\/admin\/(?:service-categories|services)(?:\/|$)/i.test(path))
+    return 'INVALID_CATALOGUE_INPUT';
+  if (/^\/api\/v1\/admin\/staff(?:\/|$)/i.test(path))
+    return 'INVALID_STAFF_INPUT';
+}
+
 export function configureHttpApplication(
   app: NestExpressApplication,
   config: ConfigService,
@@ -44,8 +58,12 @@ export function configureHttpApplication(
       response: Response,
       next: NextFunction,
     ) => {
+      const auth = isAuthPath(request);
+      const inputCode = auth
+        ? 'INVALID_AUTH_INPUT'
+        : spec0005InputCode(request);
       if (
-        !isAuthPath(request) ||
+        !inputCode ||
         typeof error !== 'object' ||
         error === null ||
         !('status' in error)
@@ -61,11 +79,20 @@ export function configureHttpApplication(
       response.setHeader('Cache-Control', 'no-store');
       response.status(status).json({
         statusCode: status,
-        code: status === 413 ? 'AUTH_BODY_TOO_LARGE' : 'INVALID_AUTH_INPUT',
+        code:
+          status === 413
+            ? auth
+              ? 'AUTH_BODY_TOO_LARGE'
+              : 'REQUEST_BODY_TOO_LARGE'
+            : inputCode,
         message:
           status === 413
-            ? 'Authentication input is too large.'
-            : 'Invalid authentication input.',
+            ? auth
+              ? 'Authentication input is too large.'
+              : 'Request body is too large.'
+            : auth
+              ? 'Invalid authentication input.'
+              : 'Invalid request body.',
         requestId: authRequestId(request),
       });
     },

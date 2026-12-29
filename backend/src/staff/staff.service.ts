@@ -15,6 +15,7 @@ import { runTransactionWithRetry } from '../core/transaction';
 import { Membership } from '../memberships/membership.schema';
 import { CatalogueServiceRecord, isImageUrl } from '../services/service.schema';
 import { User } from '../users/user.schema';
+import { UserRepository } from '../users/user.repository';
 import type {
   StaffAssignmentInput,
   StaffFields,
@@ -100,6 +101,7 @@ export class StaffService {
     @InjectConnection() private readonly connection: Connection,
     @InjectModel(StaffProfile.name)
     private readonly profiles: Model<StaffProfile>,
+    private readonly users: UserRepository,
   ) {}
 
   private async business(actor: AuthenticatedContext, session?: ClientSession) {
@@ -332,12 +334,16 @@ export class StaffService {
         .exists({
           _id: member.userId,
           status: UserStatus.Active,
+          emailNormalized: { $type: 'string' },
           emailVerifiedAt: { $type: 'date' },
           passwordHash: { $type: 'string' },
         })
         .session(session)
         .exec());
-    if (!account)
+    if (
+      !account ||
+      !(await this.users.lockActiveIdentity(account._id, session))
+    )
       throw conflict(
         'STAFF_ONBOARDING_REQUIRED',
         'An active verified staff account is required.',

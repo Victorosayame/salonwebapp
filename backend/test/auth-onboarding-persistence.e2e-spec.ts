@@ -52,7 +52,8 @@ import { UserRepository } from '../src/users/user.repository';
 import type { MigrationRecord } from '../src/database/migration-record';
 
 const uri = process.env.AUTH_PERSISTENCE_TEST_MONGODB_URI;
-const phaseThree = process.env.SCHEDULING_PHASE3_ATLAS === '1';
+const phaseFour = process.env.SPEC_0005_PHASE4_ATLAS === '1';
+const phaseThree = phaseFour || process.env.SCHEDULING_PHASE3_ATLAS === '1';
 const phaseTwo = phaseThree || process.env.STAFF_PHASE2_ATLAS === '1';
 if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
   throw new Error('An authorized test URI is required.');
@@ -190,7 +191,17 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         'auth-baseline',
       );
       await probeTransactions(connection);
-      if (phaseTwo) {
+      if (phaseFour) {
+        expect(
+          await deployDatabaseIndexes(db, 'verify', 'phase-4-preflight'),
+        ).toEqual({
+          verified: 46,
+          created: 0,
+        });
+        expect(await db.collection(migrationCollection).countDocuments()).toBe(
+          5,
+        );
+      } else if (phaseTwo) {
         const records = db.collection<MigrationRecord>(migrationCollection);
         const before = await records.find().sort({ migrationId: 1 }).toArray();
         if (phaseThree) {
@@ -873,6 +884,36 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         roles: ['STAFF'],
       };
       await post(inviteBase, staff, manager).expect(400);
+      if (phaseFour) {
+        const http = () => request(app.getHttpServer());
+        for (const path of [
+          'service-categories',
+          'services',
+          'staff',
+          'business/hours',
+        ]) {
+          await http()
+            .get(`/api/v1/admin/${path}`)
+            .set('Cookie', manager.cookie)
+            .expect(200);
+        }
+        await post(
+          '/admin/service-categories',
+          {
+            name: 'Manager fixture',
+            slug: 'manager-fixture',
+          },
+          manager,
+        ).expect(201);
+        await post(
+          '/admin/staff',
+          {
+            displayName: 'Pending manager fixture',
+            slug: 'manager-fixture',
+          },
+          manager,
+        ).expect(201);
+      }
     }, 180_000);
 
     (phaseTwo ? it : it.skip)(
@@ -1086,6 +1127,30 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         });
         expect(publicStaff.body).not.toHaveProperty('membershipId');
         await http().get(`${base}/public/services/classic-cut`).expect(200);
+        if (phaseFour) {
+          for (const path of ['service-categories', 'services', 'staff']) {
+            await http().get(`${base}/admin/${path}`).expect(401);
+            await http()
+              .get(`${base}/admin/${path}`)
+              .set('Cookie', staffSession.cookie)
+              .expect(403);
+          }
+          await http()
+            .get(profilePath)
+            .set('Cookie', staffSession.cookie)
+            .expect(403);
+          await http()
+            .get(`${base}/public/services?cursor=invalid`)
+            .expect(400)
+            .expect(({ body }) =>
+              expect(body).toMatchObject({ code: 'INVALID_CURSOR' }),
+            );
+          await http().get(`${base}/public/staff?limit=101`).expect(400);
+          await http()
+            .get(`${base}/public/staff`)
+            .query({ businessId: foreignBusinessId.toHexString() })
+            .expect(400);
+        }
         if (phaseThree) {
           const schedulePath = `${profilePath}/schedule`;
           const hoursPath = `${base}/admin/business/hours`;
@@ -1236,6 +1301,214 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
                 'Fixture private reason',
               );
             });
+          if (phaseFour) {
+            const eligibility = (start: number) =>
+              scheduling.isStaffServiceEligible(...params, start);
+            const listed = await http()
+              .get(`${base}/public/staff?limit=1`)
+              .expect(200);
+            const before = (
+              listed.body as {
+                items: { services: { durationMinutes: number }[] }[];
+              }
+            ).items[0];
+            const assignedDuration = before.services[0].durationMinutes;
+            expect([30, 45]).toContain(assignedDuration);
+            const current = await http()
+              .get(profilePath)
+              .set('Cookie', admin.cookie)
+              .expect(200);
+            const nextDuration = assignedDuration === 30 ? 45 : 30;
+            const peer = await post(
+              '/admin/staff',
+              {
+                displayName: 'Fictional Peer',
+                slug: 'phase-four-peer',
+              },
+              admin,
+            ).expect(201);
+            const peerId = (peer.body as { id: string }).id;
+            const peerPath = `${base}/admin/staff/${peerId}`;
+            await http()
+              .put(`${peerPath}/services/${serviceId}`)
+              .set('Cookie', admin.cookie)
+              .set('Origin', origin)
+              .set('X-CSRF-Token', admin.csrf)
+              .set('If-Match', String(peer.headers.etag))
+              .send({ durationMinutes: assignedDuration })
+              .expect(200);
+            const peerEmail = `phase-four-peer-${tag}@example.test`;
+            await post(
+              inviteBase,
+              {
+                email: peerEmail,
+                displayName: 'Fictional Peer',
+                roles: ['STAFF'],
+                staffProfileId: peerId,
+              },
+              admin,
+            ).expect(201);
+            await accept(mailed(peerEmail, 'INVITATION')).then(({ status }) =>
+              expect(status).toBe(202),
+            );
+            await post('/auth/email-verification/confirm', {
+              token: mailed(peerEmail, 'VERIFICATION'),
+            }).expect(204);
+            const peerChallenge = credential(
+              await post(
+                '/auth/login',
+                { email: peerEmail, password },
+                await bootstrap(),
+              ).expect(202),
+            );
+            const peerSetup = await post(
+              '/auth/2fa/enrolment',
+              {},
+              peerChallenge,
+            ).expect(200);
+            const peerCode = await generateTotp(
+              (peerSetup.body as { manualKey: string }).manualKey,
+              new Date(),
+            );
+            const peerSession = credential(
+              await post(
+                '/auth/2fa/enrolment/confirm',
+                { code: peerCode },
+                peerChallenge,
+              ).expect(200),
+            );
+            await http()
+              .get(schedulePath)
+              .set('Cookie', peerSession.cookie)
+              .expect(404);
+            expect(
+              await scheduling.isStaffServiceEligible(
+                params[0],
+                new Types.ObjectId(peerId),
+                params[2],
+                params[3],
+                540,
+              ),
+            ).toBe(false);
+            expect(await eligibility(570)).toBe(assignedDuration === 30);
+            const updated = await assign(
+              nextDuration,
+              String(current.headers.etag),
+            ).expect(200);
+            expect(await eligibility(570)).toBe(nextDuration === 30);
+            await http()
+              .get(`${base}/public/services/classic-cut`)
+              .expect(200)
+              .expect(({ body }) =>
+                expect(body).toEqual({
+                  id: serviceId,
+                  slug: 'classic-cut',
+                  name: 'Classic cut',
+                  description: '',
+                  imageUrls: [],
+                  categorySlug: 'haircuts',
+                  priceKobo: 300000,
+                  currency: 'NGN',
+                  minDurationMinutes: 30,
+                  maxDurationMinutes: 45,
+                }),
+              );
+            const page = await http()
+              .get(`${base}/public/staff?limit=1`)
+              .expect(200);
+            const first = page.body as {
+              items: { id: string }[];
+              nextCursor: string;
+            };
+            expect(first.items.map(({ id }) => id)).toEqual([staffProfileId]);
+            expect(typeof first.nextCursor).toBe('string');
+            await http()
+              .get(`${base}/public/staff`)
+              .query({ limit: 1, cursor: first.nextCursor })
+              .expect(200)
+              .expect(({ body }) =>
+                expect(body).toMatchObject({
+                  items: [
+                    {
+                      id: peerId,
+                      bookingEligible: false,
+                      services: [
+                        {
+                          priceKobo: 300000,
+                          durationMinutes: assignedDuration,
+                        },
+                      ],
+                    },
+                  ],
+                  nextCursor: null,
+                }),
+              );
+            const privateFields = [
+              'businessId',
+              'userId',
+              'membershipId',
+              'version',
+              'schedule',
+              'email',
+            ];
+            await http()
+              .get(`${base}/public/staff/professional`)
+              .expect(200)
+              .expect(({ body }) => {
+                for (const key of privateFields)
+                  expect(body).not.toHaveProperty(key);
+                expect(body).toMatchObject({
+                  bookingEligible: false,
+                  services: [{ durationMinutes: nextDuration }],
+                });
+              });
+            await patchService(false, 3).expect(200);
+            expect(await eligibility(540)).toBe(false);
+            await http().get(`${base}/public/services/classic-cut`).expect(404);
+            await http().get(`${base}/public/staff/professional`).expect(404);
+            const categoryPath = `${base}/admin/service-categories/${(category.body as { id: string }).id}`;
+            const toggleCategory = (isActive: boolean, etag: string) =>
+              http()
+                .patch(categoryPath)
+                .set('Cookie', admin.cookie)
+                .set('Origin', origin)
+                .set('X-CSRF-Token', admin.csrf)
+                .set('If-Match', etag)
+                .send({ isActive });
+            const inactive = await toggleCategory(
+              false,
+              String(category.headers.etag),
+            ).expect(200);
+            expect(await eligibility(540)).toBe(false);
+            await patchService(true, 4).expect(409);
+            await toggleCategory(true, String(inactive.headers.etag)).expect(
+              200,
+            );
+            await patchService(true, 4).expect(200);
+            expect(await eligibility(540)).toBe(true);
+            await assign(nextDuration, String(updated.headers.etag))
+              .expect(200)
+              .expect(({ body }) => {
+                const a = (
+                  updated.body as { serviceAssignments: { id: string }[] }
+                ).serviceAssignments[0];
+                expect(body).toMatchObject({
+                  serviceAssignments: [{ id: a.id, serviceId }],
+                });
+              });
+            const peerDetail = await http()
+              .get(peerPath)
+              .set('Cookie', admin.cookie)
+              .expect(200);
+            await http()
+              .patch(peerPath)
+              .set('Cookie', admin.cookie)
+              .set('Origin', origin)
+              .set('X-CSRF-Token', admin.csrf)
+              .set('If-Match', String(peerDetail.headers.etag))
+              .send({ status: 'INACTIVE' })
+              .expect(200);
+          }
         }
         const detail = await http()
           .get(profilePath)
@@ -1279,6 +1552,22 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             },
           );
         await change(MembershipStatus.Suspended);
+        if (phaseFour) {
+          expect(
+            await scheduling.isStaffServiceEligible(
+              local!._id,
+              new Types.ObjectId(staffProfileId),
+              new Types.ObjectId(serviceId),
+              businessLocalDate(new Date(), 'Africa/Lagos'),
+              540,
+            ),
+          ).toBe(false);
+          await http().get(`${base}/public/services/classic-cut`).expect(404);
+          await http()
+            .get(`${profilePath}/schedule`)
+            .set('Cookie', staffSession.cookie)
+            .expect(401);
+        }
         await http().get(`${base}/public/staff/professional`).expect(404);
         await http()
           .get(`${base}/auth/me`)
@@ -1289,7 +1578,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           status: 'REVOKED',
         });
       },
-      180_000,
+      phaseFour ? 300_000 : 180_000,
     );
 
     it('rate-limits generic resend and retains invitations across mail delivery failure', async () => {

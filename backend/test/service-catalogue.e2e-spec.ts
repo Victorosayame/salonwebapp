@@ -120,4 +120,27 @@ describe('catalogue HTTP (AC-01, AC-03, AC-11)', () => {
       .expect(204)
       .expect('Access-Control-Allow-Headers', /If-Match/);
   });
+
+  it.each([
+    ['/admin/services', 'INVALID_CATALOGUE_INPUT'],
+    ['/admin/staff', 'INVALID_STAFF_INPUT'],
+    ['/admin/business/hours', 'INVALID_SCHEDULE_INPUT'],
+  ])(
+    'returns the domain error envelope for malformed JSON at %s',
+    async (path, code) => {
+      await request(app.getHttpServer())
+        .post('/api/v1' + path)
+        .set('Content-Type', 'application/json')
+        .send('{"name":')
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body).toEqual({
+            statusCode: 400,
+            code,
+            message: 'Invalid request body.',
+            requestId: expect.any(String) as string,
+          }),
+        );
+    },
+  );
 });

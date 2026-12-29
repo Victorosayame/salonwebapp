@@ -289,7 +289,7 @@ All paths use `/api/v1`. Lists use opaque cursors, default `limit` 25, maximum 1
 | `POST` | `/admin/services` | Category, identity, price, buffers, images, deposit, order | `201` service DTO with ETag | Active `OWNER` or `MANAGER`, session CSRF |
 | `PATCH` | `/admin/services/:id` | Allowed catalogue or lifecycle fields, required `If-Match` | `200` service DTO with new ETag | Active `OWNER` or `MANAGER`, session CSRF |
 
-Phase 1 does not add public catalogue endpoints because public booking eligibility depends on Phase 2 staff assignments. Phase 2 adds the existing `/public/services`, `/public/services/:slug`, `/public/staff`, and `/public/staff/:slug` contracts with safe allowlist projections.
+Phase 2 adds `/public/services`, `/public/services/:slug`, `/public/staff`, and `/public/staff/:slug` with allowlist projections based on active staff service assignments.
 
 ### Later staff and schedule routes
 
@@ -304,7 +304,7 @@ Phase 1 does not add public catalogue endpoints because public booking eligibili
 
 The existing `POST /business/memberships/invitations` remains the only invitation creation route. Phase 2 extends its validated STAFF request with `staffProfileId`; it does not create a second onboarding route.
 
-Phase 2 public staff responses set `bookingEligible: false`. A directory listing, a public service duration, or a published profile never confirms an appointment time.
+Public staff responses set `bookingEligible: false` through SPEC 0005. The internal scheduling service evaluates effective working hours separately. SPEC 0006 owns confirmation of appointment availability.
 
 ## Value sourcing
 
@@ -357,6 +357,8 @@ Add schedule persistence, business hour management, deterministic effective wind
 ### Phase 4: integration
 
 Verify public, owner, manager, and linked staff boundaries and document the SPEC 0006 handoff. This closes SPEC 0005 evidence for `AC-03`, `AC-06`, `AC-07`, `AC-11`, and `AC-12`.
+
+The [Phase 4 integration report](../verification/spec-0005-phase-4-implementation.md) records the endpoint review, cross-domain evidence, and outstanding dependencies.
 
 ### Phase 5: final acceptance
 

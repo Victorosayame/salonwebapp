@@ -91,7 +91,7 @@ node --env-file=.env node_modules/@playwright/test/cli.js test --config frontend
 
 ## Remaining limitations and SPEC 0005 handoff
 
-Synthetic staff identities exercise authentication and the existing staff authorization boundary. SPEC 0005 owns real same-business staff profile linkage and activation. Customer accounts remain outside the approved authentication scope.
+The SPEC 0004 browser suite uses synthetic staff identities to exercise authentication. SPEC 0005 retaining onboarding verifies real same-business staff profile linkage and activation. Customer accounts remain outside the approved authentication scope. [SPEC 0005 Phase 2 evidence](spec-0005-phase-2-implementation.md)
 
 Automated accessibility checks inspect browser focus, semantics and viewport fit. Assistive technology and representative device observations still belong to the production browser gate. Explicit recovery code copy and download are user-directed export actions. Deployment log sinks, the production mail provider and browser-managed password storage are outside local application verification.
 

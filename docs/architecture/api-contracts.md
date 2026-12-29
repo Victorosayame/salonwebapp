@@ -55,7 +55,7 @@ Appointment lists sort by `startAt` then `_id`. Payment and notification lists s
 | `GET` | `/public/staff/:slug` | Public staff detail and eligible services |
 | `GET` | `/public/gallery` | Published gallery items from the later public website scope |
 
-The Phase 2 directory requires an active business and profile, verified account, active same business STAFF membership, and an active assignment to an active service and category. No schedule is needed for discovery. Public staff responses carry `bookingEligible: false` in Phase 2. Assignment durations are descriptive. Phase 3 owns schedule eligibility and SPEC 0006 owns actual appointment availability.
+The directory requires an active business and profile, verified account, active same business STAFF membership, and an active assignment to an active service and category. The directory works without a configured schedule. Public staff responses carry `bookingEligible: false` through SPEC 0005. Assignment durations are descriptive. Internal schedule eligibility checks effective working windows. SPEC 0006 owns actual appointment availability.
 
 ## Availability and appointment endpoints
 
@@ -102,7 +102,7 @@ Administrative invitation creation, resend, revocation, and session revocation u
 
 ### Phase 3 onboarding contract
 
-Phase 3 owner provisioning and invitation onboarding are implemented and verified with a test mail adapter. Production mail and authoritative staff profile linkage remain release dependencies. Owner bootstrap uses the deployment CLI. See the [implementation report](../verification/spec-0004-phase-3-implementation.md).
+Phase 3 owner provisioning and invitation onboarding are implemented and verified with a test mail adapter. The retaining SPEC 0005 onboarding journey verifies authoritative staff profile linkage. Production mail verification remains open. Owner bootstrap uses the deployment CLI. See the [onboarding report](../verification/spec-0004-phase-3-implementation.md) and the [staff management report](../verification/spec-0005-phase-2-implementation.md).
 
 | Method and route | Input and authority | Success |
 |---|---|---|
