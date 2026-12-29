@@ -59,6 +59,8 @@ The directory requires an active business and profile, verified account, active 
 
 ## Availability and appointment endpoints
 
+These are planned SPEC 0006 contracts. Public creation uses `ONLINE`. Protected creation distinguishes `STAFF` and `WALK_IN` and uses the same reservation rules. The trusted origin CORS configuration must allow `Idempotency-Key`, `X-Booking-Hold-Token` and `X-Appointment-Access-Token` before browser use. See [Stage A readiness](../verification/spec-0006-readiness.md) for open policy decisions.
+
 | Method | Route | Key input | Key output | Key errors |
 |---|---|---|---|---|
 | `GET` | `/public/availability` | Service ids, local date range up to 31 days, and either a staff profile id or `ANY` | Available UTC starts, local labels, timezone, and the actual eligible staff profile id | `400 INVALID_DATE_RANGE`, `404`, `422` |
@@ -294,3 +296,7 @@ Common status rules:
 4. Return public catalogue projections only.
 5. Enforce business scope in guards and again in persistence queries.
 6. Use constant shape not found responses where lookup details could expose customer data.
+
+## Approved Phase 1 direction
+
+Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.

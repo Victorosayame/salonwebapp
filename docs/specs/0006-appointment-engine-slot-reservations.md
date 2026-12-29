@@ -1,15 +1,17 @@
 # SPEC 0006: Appointment Engine and Slot Reservations
 
 **Date:** 2026-11-30
-**Status:** Ready for implementation
-**Architecture decision:** Accepted
-**Depends on:** SPEC 0002, SPEC 0003, and SPEC 0005
+**Status:** Phase 1 foundation implemented and verified. Later phases remain pending. Stage A accepted.
+**Architecture decision:** Existing decisions remain accepted. Proposed additions are in the [readiness report](../verification/spec-0006-readiness.md).
+**Depends on:** SPEC 0002, SPEC 0003, SPEC 0004 and SPEC 0005
 
 ## Summary
 
 Create guest, account, staff entered, and walk in appointments without double booking a professional. Every occupied 15 minute interval becomes a slot reservation. Appointment and reservation changes run inside MongoDB transactions, and the unique slot index decides concurrent conflicts.
 
 ## Objective
+
+The public channel uses `ONLINE` for guests and authenticated customers. The protected channel records staff entries as `STAFF` or `WALK_IN`. Source never grants a role. Use the configured business horizon (default 30 days) and timezone (default `Africa/Lagos`). The directory alone cannot establish availability.
 
 Implement an appointment lifecycle and database enforced reservation model that remains correct during simultaneous booking, cancellation, rescheduling, temporary hold, and retry requests.
 
@@ -111,7 +113,7 @@ Each service snapshot contains `serviceId`, `staffServiceAssignmentId`, `name`, 
 4. One temporary hold owns many hold slot reservations through `reservationId`.
 5. One appointment may link to one registered user or contain only a guest contact snapshot.
 6. Payment records link to an appointment in SPEC 0007.
-7. Review records may link to a completed appointment in SPEC 0007.
+7. SPEC 0007 requires completed appointment proof for each rating direction. Preserve the final assigned profile, customer ownership or signed guest proof, and completion event. A manager recording completion does not become the rated professional.
 
 ## Indexes
 
@@ -204,7 +206,7 @@ Use the [write fence coverage matrix](../verification/spec-0005-phase-3-implemen
 2. Derive every slot key.
 3. Start a transaction.
 4. Take the approved business, user, membership, and schedule writes in order and revalidate the held inputs.
-5. Delete matching expired holds where `expiresAt <= now`.
+5. Reclaim only expired `HOLD` rows where `expiresAt <= now`. A missing or partial group cannot convert. Never reclaim a `BOOKED` row through hold expiry.
 6. Insert all `HOLD` slot records with one reservation id, idempotency key, exact request fingerprint, token version, and expiry. Mark only the earliest slot as the idempotency anchor.
 7. Commit and return the reservation id, reproducible signed token, and expiry.
 
@@ -255,7 +257,7 @@ Payment refund policy is separate. Cancelling an appointment never silently chan
 5. Take all required writes for the target professional in the approved order and revalidate the target booking inputs and schedule.
 6. Delete only old slot keys outside the new set.
 7. Insert only new slot keys outside the old set. Keep keys already owned by this appointment and group new slots under the existing reservation id.
-8. Append the old interval and staff to schedule history.
+8. Append the old interval and staff to schedule history. Preserve the previous staff display name, assignment ids and durations when replacing them.
 9. Update current interval and actor metadata. When staff changes, update the staff display snapshot, assignment ids, duration snapshots, and derived interval while retaining the fixed service price snapshots.
 10. Append a stable reschedule event id for later notification integration.
 11. Commit.
@@ -393,3 +395,9 @@ Transactions require a replica set deployment and careful retry handling. They k
 ## Renumbering history
 
 This specification was previously SPEC 0012. It supersedes the former SPEC 0006 booking engine placeholder and retains its fixed 15 minute reservations, transaction behavior, temporary holds, cancellation, rescheduling, idempotency, and simultaneous request test requirements.
+
+## Approved Phase 1 direction
+
+Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.
+
+Phase 1 evidence is in the [implementation report](../verification/spec-0006-phase-1-implementation.md). Full booking acceptance remains pending.

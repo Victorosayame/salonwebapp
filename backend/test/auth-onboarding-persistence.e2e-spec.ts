@@ -195,7 +195,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         expect(
           await deployDatabaseIndexes(db, 'verify', 'phase-4-preflight'),
         ).toEqual({
-          verified: 46,
+          verified: 57,
           created: 0,
         });
         expect(await db.collection(migrationCollection).countDocuments()).toBe(
@@ -266,7 +266,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             'schedule-apply',
           );
           expect(result).toEqual({
-            verified: 46,
+            verified: 57,
             created: after.length === 4 ? 1 : 0,
           });
           const ledger = await records
@@ -277,10 +277,10 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           expect(ledger.map(({ migrationId }) => migrationId).at(-1)).toBe(
             '0005-staff-schedules',
           );
-          expect(ledger).toHaveLength(5);
+          expect(ledger).toHaveLength(6);
           expect(
             await deployDatabaseIndexes(db, 'create', 'schedule-replay'),
-          ).toEqual({ verified: 46, created: 0 });
+          ).toEqual({ verified: 57, created: 0 });
         }
       }
       migrated = await db

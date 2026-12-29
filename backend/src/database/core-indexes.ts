@@ -1,3 +1,5 @@
+import { AppointmentSchema } from '../appointments/appointment.schema';
+import { ReservationSchema } from '../appointments/reservation.schema';
 import { isDeepStrictEqual } from 'node:util';
 import type { Connection, Schema } from 'mongoose';
 
@@ -265,4 +267,14 @@ export function scheduleIndexManifest() {
       indexes: declaredIndexes(StaffScheduleSchema),
     },
   ];
+}
+
+export function appointmentIndexManifest() {
+  return [AppointmentSchema, ReservationSchema].map((schema) => ({
+    collection: schema.get('collection'),
+    indexes: declaredIndexes(schema),
+  }));
+}
+export function manageAppointmentIndexes(db: Database, mode: IndexMode) {
+  return manageIndexes(db, mode, [AppointmentSchema, ReservationSchema]);
 }

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import type { Connection } from 'mongoose';
 
 import {
+  appointmentIndexManifest,
+  manageAppointmentIndexes,
   authIndexManifest,
   coreIndexManifest,
   IndexDeploymentError,
@@ -87,7 +89,11 @@ export async function deployDatabaseIndexes(
   mode: 'create' | 'verify',
   appliedBy: string,
   scope:
-    'all' | 'auth-baseline' | 'catalogue-baseline' | 'staff-baseline' = 'all',
+    | 'all'
+    | 'auth-baseline'
+    | 'catalogue-baseline'
+    | 'staff-baseline'
+    | 'schedule-baseline' = 'all',
 ) {
   const records = db.collection<MigrationRecord>(migrationCollection);
   let created = 0;
@@ -190,5 +196,27 @@ export async function deployDatabaseIndexes(
     );
   else await recordMigration(store, scheduleMigration, appliedBy);
   const schedules = await manageScheduleIndexes(db, 'verify');
-  return { created, verified: staffBaseline + schedules.verified };
+
+  const scheduleBaseline = staffBaseline + schedules.verified;
+  if (scope === 'schedule-baseline')
+    return { created, verified: scheduleBaseline };
+  const appointmentMigration: Migration = {
+    id: '0006-appointment-slot-indexes',
+    checksum: createHash('sha256')
+      .update(JSON.stringify(appointmentIndexManifest()))
+      .digest('hex'),
+    apply: async () => {
+      created += (await manageAppointmentIndexes(db, 'create')).created;
+    },
+  };
+  const appointmentRecord = await store.find(appointmentMigration.id);
+  if (appointmentRecord)
+    assertMigrationChecksum(appointmentMigration, appointmentRecord);
+  else if (mode === 'verify')
+    throw new IndexDeploymentError(
+      'Missing migration record: ' + appointmentMigration.id,
+    );
+  else await recordMigration(store, appointmentMigration, appliedBy);
+  const appointments = await manageAppointmentIndexes(db, 'verify');
+  return { created, verified: scheduleBaseline + appointments.verified };
 }

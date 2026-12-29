@@ -67,6 +67,8 @@ Administrative policy is centred on `OWNER`, `MANAGER`, and `STAFF`. The persist
 - No secrets or personal data in logs.
 
 ## Customer privacy
+
+For SPEC 0006, a guest reference locates an appointment. Access requires its signed, versioned, unexpired grant. A registered customer must prove ownership through the current scoped session. Contact equality never links identities. Treat public retry keys as private credentials. Redact them and both appointment and hold tokens from logs and traces. Send proof in headers and apply CSRF protection to cookie authenticated writes. See [SPEC 0006](../specs/0006-appointment-engine-slot-reservations.md#security-requirements).
 - Guest booking must not expose customer records.
 - Booking lookup requires secure verification or authenticated ownership.
 - Provide a process for data correction/deletion.
@@ -84,3 +86,7 @@ Administrative policy is centred on `OWNER`, `MANAGER`, and `STAFF`. The persist
 - MIME and file size validation.
 - Managed storage; no binary image data in MongoDB.
 - Restrict transformations and public/private asset access as appropriate.
+
+## Approved Phase 1 direction
+
+Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.

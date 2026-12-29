@@ -249,7 +249,7 @@ Appointment states are `PENDING`, `PENDING_PAYMENT`, `CONFIRMED`, `IN_PROGRESS`,
 Indexes:
 
 1. Unique `{ businessId: 1, reference: 1 }`.
-2. Partial unique `{ businessId: 1, idempotencyKey: 1 }` when the key exists.
+2. Partial unique `{ businessId: 1, idempotencyKey: 1 }` when the stored key digest is a string. Null keys do not participate.
 3. `{ businessId: 1, staffProfileId: 1, startAt: 1, status: 1 }`.
 4. `{ businessId: 1, status: 1, startAt: 1 }`.
 5. `{ businessId: 1, customerUserId: 1, startAt: -1 }`.
@@ -295,14 +295,14 @@ TTL cleanup is eventual. Before acquiring slots, the transaction may delete matc
 
 1. Validate the business, services, professional, schedule, notice rules, and aligned interval.
 2. Start a MongoDB session and transaction.
-3. Recheck the schedule version and conditionally increment its reservation fence.
+3. Write the active business, selected verified active user, linked active STAFF membership and scoped schedule in order. Increment the schedule reservation fence against the expected revision. Revalidate all inputs within that session. See the [writer matrix](../verification/spec-0005-phase-3-implementation.md#write-fence-coverage).
 4. Remove expired holds for the requested slot keys.
 5. Insert every requested slot reservation and mark only the earliest hold slot as the idempotency anchor.
 6. Create the appointment with immutable snapshots, or convert the verified hold after an exact fingerprint match.
 7. Commit the transaction.
 8. Map duplicate slot key errors to HTTP `409` with code `BOOKING_SLOT_UNAVAILABLE`.
 
-Cancellation updates the appointment and deletes its booked slot records in one transaction. Rescheduling releases the old slots and inserts the new slots in one transaction. If any new slot conflicts, the transaction aborts and the old reservation remains.
+Cancellation updates the appointment and deletes its booked slot records in one transaction. Rescheduling keeps shared keys, deletes only obsolete keys and inserts only additional keys in the same reservation group. If any new slot conflicts, the transaction aborts and the old reservation remains. The [Stage A report](../verification/spec-0006-readiness.md) separates proposed migration and conflict policies from deployed definitions.
 
 The transaction runner retries the full operation only for MongoDB transient transaction errors. It retries commit for unknown commit results. Every retry uses the same idempotency key and bounded backoff. Validation failures, duplicate slot conflicts, and permission failures are not retried.
 
@@ -461,3 +461,9 @@ Migrations must be safe to resume. Destructive field removal requires a separate
 4. The email provider and retry schedule.
 5. Whether review publication is automatic or requires moderation.
 6. Whether a general append only audit log beyond SPEC 0004 authentication security events is required before a later compliance target.
+
+## Approved Phase 1 direction
+
+Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.
+
+SPEC 0006 Phase 1 deploys eleven additive indexes through 0006-appointment-slot-indexes, bringing the verified retaining baseline to 57 definitions and six records. Original checksums remain unchanged. Resolved deposit details live on each service snapshot and the appointment stores their aggregate mode and required amount. [Implementation evidence](../verification/spec-0006-phase-1-implementation.md).

@@ -69,7 +69,7 @@ Public pages include `/`, `/services`, `/barbers`, `/gallery`, `/about`, `/conta
 
 ## Appointment transaction boundary
 
-Appointment creation, temporary hold conversion, cancellation, and rescheduling use MongoDB sessions. Appointment and slot reservation changes commit or abort together. Booking transactions also conditionally update the staff schedule reservation fence so a concurrent schedule edit cannot silently invalidate the booking.
+Hold creation, release, conversion, direct booking, cancellation and rescheduling use MongoDB transactions. Appointment and slot reservation changes commit or abort together. Every acquisition or move writes the business, selected user, linked membership and schedule in that order. The user write covers global deactivation even when it touches no business. Schedule edits also need a check for affected appointments before booking traffic starts. See [SPEC 0006 readiness](../verification/spec-0006-readiness.md).
 
 The unique index on `{ businessId, staffProfileId, slotStartAt }` is the final concurrency control. Availability queries improve the user experience but do not guarantee ownership of a slot.
 

@@ -162,12 +162,21 @@ describe('recorded index migrations', () => {
       '6e9ddd49e5a26d6ad116d99aebfa4be77d07c6797208eeb3f4acea41f09c2807',
     );
     await expect(
-      deployDatabaseIndexes(db, 'create', 'schedule-test'),
+      deployDatabaseIndexes(db, 'create', 'schedule-test', 'schedule-baseline'),
     ).resolves.toEqual({ created: 1, verified: 46 });
     expect([...records].slice(0, 4)).toEqual(staffSnapshot);
     await expect(
-      deployDatabaseIndexes(db, 'create', 'schedule-test'),
+      deployDatabaseIndexes(db, 'create', 'schedule-test', 'schedule-baseline'),
     ).resolves.toEqual({ created: 0, verified: 46 });
+    const originalFive = [...records];
+    await expect(
+      deployDatabaseIndexes(db, 'create', 'appointment-test'),
+    ).resolves.toEqual({ created: 11, verified: 57 });
+    expect([...records].slice(0, 5)).toEqual(originalFive);
+    await expect(
+      deployDatabaseIndexes(db, 'create', 'appointment-replay'),
+    ).resolves.toEqual({ created: 0, verified: 57 });
+    expect(records.size).toBe(6);
     const catalogue = records.get('0003-services-staff-schedules')!;
     records.set(catalogue.migrationId, {
       ...catalogue,
