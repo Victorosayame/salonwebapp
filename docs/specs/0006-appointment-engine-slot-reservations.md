@@ -196,6 +196,8 @@ For every 15 minute instant from `occupiedStartAt` inclusive to `occupiedEndAt` 
 
 ## Temporary hold flow
 
+The [SPEC 0005 handoff](../verification/spec-0005-final-acceptance.md#spec-0006-implementation-handoff) lists the verified catalogue, staff eligibility and scheduling components available for reuse, plus the transaction responsibilities and appointment decisions still open.
+
 Use the [write fence coverage matrix](../verification/spec-0005-phase-3-implementation.md#write-fence-coverage) for hold, conversion, direct creation and rescheduling. All listed fences are actual MongoDB writes. Apply the same order, with any same-type documents sorted by ObjectId, and rely on the established transient transaction and ambiguous commit retry handling. Client schedule ETags do not change when a booking advances an internal fence. Before enabling the booking engine, define how incompatible confirmed appointments are reported and resolved. Schedule mutations must never silently cancel, move, or rewrite a confirmed appointment.
 
 1. Validate catalogue, the specific or `ANY` staff selection, assignment durations, schedule, notice, and horizon.

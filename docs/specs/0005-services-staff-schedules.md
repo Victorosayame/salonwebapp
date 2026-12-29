@@ -1,7 +1,7 @@
 # SPEC 0005: Services, Staff, and Schedules
 
 **Date:** 2026-12-27
-**Status:** In Progress
+**Status:** Development Complete
 **Architecture decision:** Stage A accepted for Phase 1 on 2026-12-28
 **Depends on:** SPEC 0002, SPEC 0003, and SPEC 0004 development acceptance
 **Consumers:** SPEC 0006, SPEC 0007, SPEC 0008, and SPEC 0009
@@ -10,7 +10,7 @@
 
 Build the catalogue, professional roster, service eligibility, business hours, and staff schedules needed by booking. Categories stay embedded in the business, while services, staff profiles, and staff schedules use the accepted collections. Every active professional must have an active login membership, service prices remain fixed, and each professional's service assignment supplies the appointment duration.
 
-This specification is the canonical SPEC 0005 contract. The supplied architecture proposal has been reconciled into this file. Phase 1 covers categories and services only.
+This specification is the canonical SPEC 0005 contract. Development acceptance covers catalogue, staff, schedules and their API integration. [Final development acceptance](../verification/spec-0005-final-acceptance.md)
 
 ## Context
 
@@ -363,6 +363,8 @@ The [Phase 4 integration report](../verification/spec-0005-phase-4-implementatio
 ### Phase 5: final acceptance
 
 Run all quality gates, live additive migration verification, regression checks, and documentation reconciliation. Keep SPEC 0004 production release gates open. This closes SPEC 0005 evidence for `AC-13` and `AC-14` without claiming SPEC 0006 evidence complete.
+
+The final audit reused the verified Phase 4 Atlas baseline and records the local quality gates and handoff. [Phase 5 acceptance and handoff](../verification/spec-0005-final-acceptance.md)
 
 ## Requirements
 
