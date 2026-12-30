@@ -206,3 +206,7 @@ Stage A and all ten booking policies were accepted by the developer. Honour conf
 ## Phase 2 implementation
 
 Advisory availability and deterministic professional selection are implemented. The [Phase 2 report](spec-0006-phase-2-implementation.md) records the request contract, technical limits, unchanged 57 index baseline and Phase 3 handoff. Appointment and reservation writes remain outside Phase 2.
+
+## Phase 3 implementation
+
+The developer approved holdInputFingerprint and strict immutable holdIntent on new hold anchors. Phase 3 implements transaction fenced holds, direct and assisted booking, conversion, guest proof and verified lookup. New anchors preserve ordered original service intent and the SPECIFIC or ANY choice, while the existing staffProfileId remains actual ownership. Legacy holds missing intent fail safely. Changed resolved terms require reconfirmation. No new index, collection, backfill or migration record is introduced. The [Phase 3 report](spec-0006-phase-3-implementation.md) records actual verification and the remaining Phase 4 management responsibilities.

@@ -4,7 +4,9 @@ A premium, custom-branded booking and business management platform for a Nigeria
 
 ## Project status
 
-The `frontend/` and `backend/` workspaces are scaffolded. The NestJS API includes configuration, MongoDB Atlas connectivity, and a database readiness endpoint. SPEC 0003 persistence for businesses, global users, and memberships is the current implementation slice. Authentication, booking, payments, public website, and dashboard features have not been implemented.
+The monorepo includes authentication, catalogue and staff management, schedules, advisory availability and transactional booking APIs through SPEC 0006 Phase 3. The frontend includes the accepted authentication and staff integration surfaces. Appointment management, the full public booking interface and later payment features remain pending. See the [Phase 3 implementation report](docs/verification/spec-0006-phase-3-implementation.md). Authentication production release gates remain open.
+
+Booking routes require the server signing keyring documented in `.env.example` and verify the managed index baseline and transaction support before accepting writes.
 
 ## Approved stack
 

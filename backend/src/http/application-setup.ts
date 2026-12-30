@@ -13,6 +13,12 @@ function isAuthPath(request: IncomingMessage): boolean {
 function spec0005InputCode(request: IncomingMessage): string | undefined {
   const path = request.url?.split('?', 1)[0] ?? '';
   if (
+    /^\/api\/v1\/(?:public\/(?:appointment-holds|appointments)|admin\/appointments)(?:\/|$)/i.test(
+      path,
+    )
+  )
+    return 'INVALID_BOOKING_INPUT';
+  if (
     /^\/api\/v1\/admin\/(?:business\/hours|staff\/[^/]+\/schedule)\/?$/i.test(
       path,
     )
@@ -41,13 +47,17 @@ export function configureHttpApplication(
       'Authorization',
       'X-CSRF-Token',
       'If-Match',
+      'Idempotency-Key',
+      'X-Booking-Hold-Token',
+      'X-Appointment-Access-Token',
     ],
     exposedHeaders: ['Retry-After', 'ETag'],
   });
   app.useBodyParser('json', {
     limit: '8kb',
     type: (request: IncomingMessage) =>
-      isAuthPath(request) &&
+      (isAuthPath(request) ||
+        spec0005InputCode(request) === 'INVALID_BOOKING_INPUT') &&
       /^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''),
   });
   app.useBodyParser('json');

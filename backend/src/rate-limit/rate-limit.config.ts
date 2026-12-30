@@ -1,6 +1,9 @@
 import ipaddr from 'ipaddr.js';
 
 const defaults = {
+  bookingHold: [10, 60],
+  bookingCreate: [10, 60],
+  bookingLookup: [30, 60],
   availability: [60, 60],
   login: [5, 60],
   registration: [3, 60],

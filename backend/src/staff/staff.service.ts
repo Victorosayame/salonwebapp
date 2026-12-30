@@ -1,3 +1,4 @@
+import { assertAppointmentImpact } from '../appointments/appointment-impact';
 import { Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Types, mongo } from 'mongoose';
@@ -186,6 +187,15 @@ export class StaffService {
             );
           if (status === 'ACTIVE')
             await this.requireActiveAccount(row, session);
+          if (status === 'INACTIVE')
+            await assertAppointmentImpact(
+              this.connection,
+              business,
+              session,
+              row._id,
+              undefined,
+              true,
+            );
           row.status = status;
           row.deactivatedAt = status === 'INACTIVE' ? new Date() : null;
         }

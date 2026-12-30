@@ -1,4 +1,26 @@
 import { Schema } from 'mongoose';
+const HoldIntentSchema = new Schema(
+  {
+    serviceIds: {
+      type: [Schema.Types.ObjectId],
+      required: true,
+      validate: (ids: unknown[]) => ids.length >= 1 && ids.length <= 16,
+    },
+    selection: { type: String, required: true, enum: ['SPECIFIC', 'ANY'] },
+    requestedStaffProfileId: { type: Schema.Types.ObjectId, default: null },
+    startAt: {
+      type: Date,
+      required: true,
+      validate: (date: Date) =>
+        Number.isFinite(date.getTime()) && date.getTime() % 900000 === 0,
+    },
+  },
+  { _id: false, strict: 'throw' },
+);
+HoldIntentSchema.pre('validate', function () {
+  if ((this.selection === 'SPECIFIC') !== Boolean(this.requestedStaffProfileId))
+    this.invalidate('selection', 'Inconsistent professional selection');
+});
 export const ReservationSchema = new Schema(
   {
     businessId: {
@@ -18,6 +40,13 @@ export const ReservationSchema = new Schema(
     appointmentId: { type: Schema.Types.ObjectId, default: null },
     holdIdempotencyKey: { type: String, default: null },
     holdRequestFingerprint: { type: String, default: null },
+    holdInputFingerprint: {
+      type: String,
+      immutable: true,
+      default: null,
+      match: /^[a-f0-9]{64}$/,
+    },
+    holdIntent: { type: HoldIntentSchema, immutable: true, default: null },
     holdTokenVersion: { type: Number, default: null },
     isHoldAnchor: { type: Boolean, required: true, default: false },
     expiresAt: { type: Date, default: null },
@@ -31,6 +60,26 @@ export const ReservationSchema = new Schema(
   },
 );
 ReservationSchema.pre('validate', function () {
+  if (
+    this.holdIntent?.selection === 'SPECIFIC' &&
+    !this.holdIntent.requestedStaffProfileId?.equals(this.staffProfileId)
+  )
+    this.invalidate(
+      'holdIntent',
+      'Specific selection must match its actual owner',
+    );
+  if (
+    !this.isNew &&
+    (this.isModified('holdIntent') || this.isModified('holdInputFingerprint'))
+  )
+    this.invalidate('holdIntent', 'Original hold intent is immutable');
+  if (
+    this.isNew &&
+    this.state === 'HOLD' &&
+    this.isHoldAnchor &&
+    (!this.holdIntent || !this.holdInputFingerprint)
+  )
+    this.invalidate('holdIntent', 'An anchor requires original intent');
   if (
     this.state === 'BOOKED' &&
     (!this.appointmentId || this.expiresAt !== null)

@@ -1,3 +1,4 @@
+import { assertAppointmentImpact } from '../appointments/appointment-impact';
 import { Injectable } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Connection, Model, Types } from 'mongoose';
@@ -107,6 +108,7 @@ export class SchedulingService {
       business.closures = input.closures;
       business.hoursVersion++;
       business.updatedByUserId = actor.userId;
+      await assertAppointmentImpact(this.connection, business, session);
       await business.save({ session });
       return this.businessView(business);
     });
@@ -171,6 +173,13 @@ export class SchedulingService {
         version: (current?.version ?? 0) + 1,
         updatedByUserId: actor.userId,
       });
+      await assertAppointmentImpact(
+        this.connection,
+        business,
+        session,
+        profile._id,
+        row,
+      );
       await row.save({ session });
       return this.staffView(row);
     });

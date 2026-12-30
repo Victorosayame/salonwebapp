@@ -1,8 +1,8 @@
 # SPEC 0006: Appointment Engine and Slot Reservations
 
 **Date:** 2026-11-30
-**Status:** Phase 1 persistence and Phase 2 advisory availability implemented. Transactional booking remains pending. Stage A accepted.
-**Architecture decision:** Existing decisions remain accepted. Proposed additions are in the [readiness report](../verification/spec-0006-readiness.md).
+**Status:** Phases 1 through 3 implemented. Management lifecycle and Phase 4 verification remain pending. Stage A accepted.
+**Architecture decision:** Stage A and the Phase 3 hold anchor additions are approved. See the [readiness report](../verification/spec-0006-readiness.md).
 **Depends on:** SPEC 0002, SPEC 0003, SPEC 0004 and SPEC 0005
 
 ## Summary
@@ -99,6 +99,8 @@ Each service snapshot contains `serviceId`, `staffServiceAssignmentId`, `name`, 
 | `appointmentId` | ObjectId or null | conditional | Required for `BOOKED`, null for `HOLD` |
 | `holdIdempotencyKey` | string or null | conditional | Required for a public hold |
 | `holdRequestFingerprint` | string or null | conditional | Hash of normalized service, staff, start, and occupied slot input |
+| `holdInputFingerprint` | string or null | conditional | Immutable server SHA 256 of normalized original input and actor scope, required on new HOLD anchors |
+| `holdIntent` | strict object or null | conditional | Immutable ordered serviceIds, original SPECIFIC or ANY selection, requestedStaffProfileId only for SPECIFIC, and UTC service startAt, required on new HOLD anchors |
 | `holdTokenVersion` | integer or null | conditional | Required for a signed hold token |
 | `isHoldAnchor` | boolean | yes | True only on the earliest slot in a hold group |
 | `expiresAt` | Date or null | conditional | Required for `HOLD`, null for `BOOKED` |
@@ -106,6 +108,8 @@ Each service snapshot contains `serviceId`, `staffServiceAssignmentId`, `name`, 
 | `updatedAt` | Date | yes | UTC timestamp |
 
 ## Relationships
+
+The actual professional is the existing slot reservation staffProfileId. holdIntent does not duplicate an assigned professional. Its requestedStaffProfileId is a preference that must match that owner for SPECIFIC. The requested service start can differ from the first occupied slot because of buffers. Only anchors carry original intent metadata. All sibling rows share the resolved holdRequestFingerprint, ownership group, version and expiry. Legacy holds lacking required intent cannot convert and require a new hold. No backfill or index migration accompanies these approved additions.
 
 1. One appointment belongs to one business and one staff profile.
 2. One appointment contains one or more service snapshots.
@@ -226,6 +230,8 @@ For direct creation:
 8. Commit.
 
 For hold conversion:
+
+Reconstruct ordered intent from the stored anchor. Never substitute a professional, infer missing service input or accept client supplied prices. Compare current resolved terms with the original resolved fingerprint under the transaction fences. Changed authoritative terms return 409 HOLD_TERMS_CHANGED and require reconfirmation through a fresh hold. The conversion write checks expiry against fresh server time and MongoDB $$NOW. A successful BOOKED conversion clears the expiry for every row.
 
 1. Start a transaction.
 2. Verify the signed token and load every hold record through the reservation id.
@@ -403,3 +409,5 @@ Stage A and all ten booking policies were accepted by the developer. Honour conf
 Phase 1 evidence is in the [implementation report](../verification/spec-0006-phase-1-implementation.md). Full booking acceptance remains pending.
 
 Phase 2 implements advisory availability and deterministic professional selection. The public endpoint accepts ordered `serviceIds`, inclusive `fromDate` and `toDate` and a specific profile or `staffSelection=ANY`. It evaluates full service timing, calendars, logical hold expiry, BOOKED rows and appointment overlaps. It never acquires slots. [Phase 2 evidence](../verification/spec-0006-phase-2-implementation.md) records the contract, technical limits and Phase 3 handoff. Full transactional booking acceptance remains pending.
+
+Phase 3 adds transaction fenced direct and assisted creation, temporary holds and conversion, purpose scoped guest grants and verified lookup. [Implementation and verification report](../verification/spec-0006-phase-3-implementation.md). Appointment management and the remaining lifecycle actions belong to Phase 4. Booking signing configuration, index verification and transaction readiness are required before enabling writes.

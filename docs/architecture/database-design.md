@@ -277,6 +277,8 @@ Each occupied 15 minute interval creates one `slotReservations` document.
 | `appointmentId` | ObjectId or null | no | Required for `BOOKED` |
 | `holdIdempotencyKey` | string or null | no | Required for a public hold |
 | `holdRequestFingerprint` | string or null | no | SHA 256 of normalized staff, service, time, and occupied slot input |
+| `holdInputFingerprint` | string or null | conditional | Immutable server digest of original normalized request and actor scope, required for new HOLD anchors |
+| `holdIntent` | strict object or null | conditional | Ordered serviceIds, original SPECIFIC or ANY mode, requestedStaffProfileId only for SPECIFIC, and UTC startAt, immutable on new HOLD anchors |
 | `holdTokenVersion` | integer or null | no | Required for `HOLD` and used by the signed token |
 | `isHoldAnchor` | boolean | yes | True only on the earliest slot in a hold group |
 | `expiresAt` | Date or null | no | Required for `HOLD`, null for `BOOKED` |
@@ -290,6 +292,8 @@ Indexes:
 5. Unique partial `{ businessId: 1, holdIdempotencyKey: 1 }` where `isHoldAnchor` is true and the key exists.
 
 TTL cleanup is eventual. Before acquiring slots, the transaction may delete matching expired holds where `expiresAt <= now`. The unique index remains the final conflict decision.
+
+The approved Phase 3 anchor additions introduce no collection, index, backfill or migration record. All 57 managed definitions and six checksums remain the baseline. The existing staffProfileId is the actual professional, and requestedStaffProfileId must equal it for SPECIFIC. Resolved terms and original request fingerprints have distinct roles. Conversion rejects missing legacy intent and compares the full current terms under the existing fences. Conditional takeover may replace an expired physical slot row for a fresh reservationId, preserving immutable intent within each logical hold. A stale release matches the old group and cannot remove the new owner. BOOKED rows never match hold expiry cleanup. See the [Phase 3 report](../verification/spec-0006-phase-3-implementation.md).
 
 ### Booking transaction
 

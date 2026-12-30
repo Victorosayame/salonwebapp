@@ -140,6 +140,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       holdRequestFingerprint: 'fixture-intent',
       holdTokenVersion: 1,
       isHoldAnchor: true,
+      holdInputFingerprint: 'a'.repeat(64),
+      holdIntent: {
+        serviceIds: [new Types.ObjectId()],
+        selection: 'ANY',
+        startAt: new Date('2030-01-01T10:00Z'),
+      },
       expiresAt: now,
     });
     const session = await connection.startSession();

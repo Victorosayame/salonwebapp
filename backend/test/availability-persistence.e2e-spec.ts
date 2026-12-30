@@ -334,6 +334,12 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         holdTokenVersion: 1,
         expiresAt,
         isHoldAnchor: true,
+        holdInputFingerprint: 'a'.repeat(64),
+        holdIntent: {
+          serviceIds: [serviceId],
+          selection: 'ANY',
+          startAt: at(hour),
+        },
       });
     const appointments = connection.model(
       'AvailabilityAppointmentFixture',

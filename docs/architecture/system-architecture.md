@@ -77,6 +77,8 @@ SPEC 0006 Phase 2 provides a read only availability module. A trusted business r
 
 Provider calls and notification delivery occur after commit. Appointment and payment history entries carry stable event ids. A later notification integration creates one intent from that event in the same business transaction, then a leased delivery worker calls the provider outside the transaction.
 
+BookingModule implements Phase 3 temporary holds, direct and assisted creation, conversion and verified lookup. It revalidates through the existing write fence contract and established MongoDB transaction runner, with at most five booking callback attempts and a 15 second driver deadline. If the signing keyring is absent, writes fail closed while existing authentication and advisory availability remain available. If configured, startup verifies the managed baseline and performs the established aborted transaction probe before traffic is accepted. Calendar and ordinary staff deactivation writers now reject incompatible unresolved appointments under their shared business write. Security suspension preserves visits for Phase 4 management review.
+
 Manual payment recording and verified webhook processing create the payment record, update appointment payment counters, update original payment refund counters when applicable, and apply any resulting appointment confirmation transition in one transaction.
 
 ## Time and money boundaries
