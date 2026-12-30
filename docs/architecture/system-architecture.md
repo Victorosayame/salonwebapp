@@ -112,6 +112,10 @@ Production disables automatic Mongoose index creation. A controlled deployment s
 
 Server only configuration includes `DEFAULT_BUSINESS_SLUG`, `GUEST_ACCESS_TOKEN_CURRENT_KID`, and `GUEST_ACCESS_TOKEN_KEYS_JSON`. Signed tokens include the key id. Rotation signs with the new current key and retains old verification keys until every token they signed has expired. Secrets never use a `NEXT_PUBLIC_` prefix.
 
+## Appointment development acceptance
+
+SPEC 0006 appointment backend development is complete. The [final acceptance and SPEC 0007 handoff](../verification/spec-0006-final-acceptance.md) records the twenty-criterion audit, retained concurrency evidence and operational prerequisites. Payment evidence, two-way ratings and appointment notification delivery remain future work. The existing authentication mail port accepts authentication messages only; extending it for appointment templates requires SPEC 0007 implementation. Full booking interfaces and optional customer-account release remain separately scoped. All four SPEC 0004 production gates remain open.
+
 ## Explicit non goals
 
 1. No marketplace.

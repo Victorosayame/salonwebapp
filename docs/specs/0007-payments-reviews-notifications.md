@@ -306,6 +306,8 @@ Provider endpoints remain disabled until provider configuration, signature verif
 
 ## Dependencies
 
+The accepted SPEC 0006 backend and its [final development acceptance handoff](../verification/spec-0006-final-acceptance.md#spec-0007-implementation-handoff) provide immutable financial snapshots, explicit pending-deposit state, tenant-scoped historical participants and stable lifecycle event ids. The handoff identifies payment atomicity, guest-proof lifetime, notification consumption and unresolved rating policies. It adds no SPEC 0007 implementation and does not approve its earlier one-direction review schema.
+
 SPEC 0006 Phase 4 supplies verified completion relationship evidence in `statusHistory[].completionParticipants`: the final serving `staffProfileId`, global `staffUserId` and same business `staffMembershipId`. The completion actor may be a manager and must never be substituted for the serving professional. Future customer to staff and staff to customer star ratings must bind the same tenant, completed appointment, recorded completion event and actual serving relationship, with current customer ownership or a valid appointment bound guest grant as appropriate. A historical identifier is not authentication and grants no current privilege. Resolve current authorization independently. Missing legacy completion evidence must fail verified relationship checks safely; do not invent or backfill participants from today's profiles. No rating functionality is implemented in Phase 4.
 
 1. SPEC 0002 database, migration, and index foundation.

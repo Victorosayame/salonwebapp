@@ -213,4 +213,8 @@ The developer approved holdInputFingerprint and strict immutable holdIntent on n
 
 ## Phase 5 integration verification
 
-The developer accepted Phases 1 through 4 as the baseline. Phase 5 verifies the connected implemented APIs and adds outstanding concurrency and current permission replay evidence without adding features or changing persistence. The [Phase 5 report](spec-0006-phase-5-implementation.md) distinguishes new retaining cases from reused accepted evidence, records the corrected replay authorization defect, and preserves the 57 definition and six migration record baseline. Phase 6 acceptance, the four SPEC 0004 production gates and separately scoped interface and optional account releases remain pending.
+The developer accepted Phases 1 through 4 as the baseline. Phase 5 verifies the connected implemented APIs and adds outstanding concurrency and current permission replay evidence without adding features or changing persistence. The [Phase 5 report](spec-0006-phase-5-implementation.md) distinguishes new retaining cases from reused accepted evidence, records the corrected replay authorization defect, and preserves the 57 definition and six migration record baseline. The four SPEC 0004 production gates and separately scoped interface and optional account releases remain pending.
+
+## Phase 6 final acceptance
+
+Phases 1 through 5 are accepted. The [final development acceptance](spec-0006-final-acceptance.md) maps all 20 criteria and ten approved policies, records final offline checks and unchanged database manifests, and hands off SPEC 0007 payment, rating and notification dependencies. Application source remains unchanged from the accepted Phase 5 commit. No additional Atlas run is required. The appointment backend is development complete; production release and separately scoped interfaces remain open. SPEC 0007 is not started.
