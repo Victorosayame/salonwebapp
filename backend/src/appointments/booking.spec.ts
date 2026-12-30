@@ -20,6 +20,13 @@ const ring = {
   keys: new Map([['test', Buffer.alloc(32, 7)]]),
 };
 describe('booking intent and credential boundaries', () => {
+  it('fails closed on management writes when signing configuration is absent', () => {
+    const connection = { model: () => ({}) } as unknown as Connection;
+    const booking = new BookingService(connection, new ConfigService({}));
+    const work = jest.fn<() => Promise<void>>();
+    expect(() => booking.runManagementTransaction(work, 'STATUS')).toThrow();
+    expect(work).not.toHaveBeenCalled();
+  });
   it('keeps public booking on the configured business and refuses a different authenticated tenant', async () => {
     const businessId = new Types.ObjectId();
     const findOne = jest

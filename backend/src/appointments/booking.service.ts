@@ -9,6 +9,7 @@ import {
   type ClientSession,
   type Connection,
   type InferSchemaType,
+  type SubdocsToPOJOs,
 } from 'mongoose';
 import { authError } from '../auth/auth.errors';
 import type { AuthenticatedContext } from '../auth/auth.types';
@@ -234,6 +235,10 @@ export class BookingService implements OnModuleInit {
     source: string,
     override: string | undefined,
     session: ClientSession,
+    original?: Pick<
+      SubdocsToPOJOs<AppointmentRow>,
+      'services' | 'staffProfileId'
+    >,
   ) {
     const db = this.connection.db!;
     const locked = await db
@@ -305,6 +310,18 @@ export class BookingService implements OnModuleInit {
         (a) => a.isActive && a.serviceId.toHexString() === id,
       );
       if (!service || !assignment) throw failure();
+      const previous = original?.services[sequence];
+      if (previous) {
+        return {
+          ...previous,
+          staffServiceAssignmentId: original.staffProfileId.equals(profileId)
+            ? previous.staffServiceAssignmentId
+            : assignment._id,
+          durationMinutes: original.staffProfileId.equals(profileId)
+            ? previous.durationMinutes
+            : assignment.durationMinutes,
+        };
+      }
       const line = resolveAvailabilityLine(
         service,
         assignment.durationMinutes,
@@ -413,6 +430,75 @@ export class BookingService implements OnModuleInit {
       resolvedFingerprint,
     };
   }
+  /** Internal management integration. The caller owns the appointment CAS. */
+  async prepareReschedule(
+    businessId: Types.ObjectId,
+    original: Pick<
+      SubdocsToPOJOs<AppointmentRow>,
+      'services' | 'staffProfileId' | 'timezone'
+    > & { _id: Types.ObjectId },
+    profileId: Types.ObjectId,
+    startAt: Date,
+    actor: AuthenticatedContext,
+    override: string | undefined,
+    session: ClientSession,
+  ) {
+    const result = await this.resolve(
+      businessId,
+      profileId,
+      {
+        serviceIds: original.services.map((s) => s.serviceId.toHexString()),
+        selection: 'SPECIFIC',
+        requestedStaffProfileId: profileId.toHexString(),
+        startAt,
+      },
+      actor,
+      'STAFF',
+      override,
+      session,
+      original,
+    );
+    if (result.business.timezone !== original.timezone)
+      throw failure('APPOINTMENT_TERMS_CHANGED');
+    await this.available(
+      businessId,
+      profileId,
+      result.timing,
+      session,
+      undefined,
+      original._id,
+    );
+    return {
+      ...result,
+      lines: original.services.map((line, i) => ({
+        ...line,
+        staffServiceAssignmentId: result.lines[i].staffServiceAssignmentId,
+        durationMinutes: result.lines[i].durationMinutes,
+      })),
+    };
+  }
+  runManagementTransaction<T>(
+    work: (session: ClientSession) => Promise<T>,
+    operation: string,
+    requestId?: string,
+  ) {
+    this.ring();
+    return this.transaction(work, operation, requestId);
+  }
+  claimReplacementSlots(
+    businessId: Types.ObjectId,
+    profileId: Types.ObjectId,
+    slots: Date[],
+    reservationId: string,
+    appointmentId: Types.ObjectId,
+    session: ClientSession,
+  ) {
+    return this.allocate(businessId, profileId, slots, reservationId, session, {
+      state: 'BOOKED',
+      appointmentId,
+      expiresAt: null,
+    });
+  }
   private async transaction<T>(
     work: (session: ClientSession) => Promise<T>,
     operation = 'BOOKING',
@@ -478,11 +564,13 @@ export class BookingService implements OnModuleInit {
     timing: ReturnType<typeof deriveTiming>,
     session: ClientSession,
     reservationId?: string,
+    excludeAppointmentId?: Types.ObjectId,
   ) {
     const overlap = await this.repository.appointments
       .exists({
         businessId,
         staffProfileId: profileId,
+        ...(excludeAppointmentId ? { _id: { $ne: excludeAppointmentId } } : {}),
         status: { $ne: 'CANCELLED' },
         occupiedStartAt: { $lt: timing.occupiedEndAt },
         occupiedEndAt: { $gt: timing.occupiedStartAt },
@@ -495,6 +583,9 @@ export class BookingService implements OnModuleInit {
         staffProfileId: profileId,
         slotStartAt: { $in: timing.slots },
         ...(reservationId ? { reservationId: { $ne: reservationId } } : {}),
+        ...(excludeAppointmentId
+          ? { appointmentId: { $ne: excludeAppointmentId } }
+          : {}),
         $or: [
           { state: 'BOOKED' },
           { state: 'HOLD', expiresAt: { $gt: new Date() } },

@@ -82,6 +82,9 @@ For SPEC 0006, a guest reference locates an appointment. Access requires its sig
 - Define retention for IP address, user agent and audit information before collecting.
 
 ## Payments
+
+SPEC 0006 Phase 4 management requires current tenant sessions and CSRF on writes. OWNER and MANAGER control confirmation, cancellation, no show and exceptions. RECEPTIONIST retains desk read and reschedule permission. Assigned STAFF read their own visits and start or complete only. Participant IDs, histories, ownership and financial values are never accepted from client lifecycle bodies. Completion records serving identity separately from the actor, under authoritative account and membership fences. Historical proof is not a current authorization grant. Legacy absent proof cannot establish a verified future rating relationship. Generic history rewriting is prohibited. Management review derives suspended assignment exceptions without delaying security suspension or silently moving appointments. Signing configuration is required for lifecycle writes as well as booking writes.
+
 - Browser redirects are not proof of payment.
 - Verify provider responses and webhook signatures server-side.
 - Use provider references/event IDs for idempotency.

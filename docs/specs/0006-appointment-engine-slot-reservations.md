@@ -1,8 +1,8 @@
 # SPEC 0006: Appointment Engine and Slot Reservations
 
 **Date:** 2026-11-30
-**Status:** Phases 1 through 3 implemented. Management lifecycle and Phase 4 verification remain pending. Stage A accepted.
-**Architecture decision:** Stage A and the Phase 3 hold anchor additions are approved. See the [readiness report](../verification/spec-0006-readiness.md).
+**Status:** Phases 1 through 3 accepted. Phase 4 management lifecycle implemented and verified for development review. Stage A accepted. Later integration and final acceptance remain pending.
+**Architecture decision:** Stage A, the Phase 3 hold anchor additions and the two Phase 4 history snapshots are approved. See the [readiness report](../verification/spec-0006-readiness.md).
 **Depends on:** SPEC 0002, SPEC 0003, SPEC 0004 and SPEC 0005
 
 ## Summary
@@ -77,6 +77,8 @@ Implement an appointment lifecycle and database enforced reservation model that 
 | `eventVersion` | integer | yes | Monotonic lifecycle event version |
 | `statusHistory` | array | yes | Event id, version, status, time, actor type, actor id, and reason code |
 | `scheduleHistory` | array | yes | Event id, version, prior staff, interval, and changed time |
+| `scheduleHistory[].staffSnapshot` | strict object | new reschedules | Previous appointment displayName, captured atomically and immutable |
+| `statusHistory[].completionParticipants` | strict object | new completions | Server resolved serving staffProfileId, staffUserId and staffMembershipId, separate from the event actor |
 | `cancelledAt` | Date or null | no | Required for cancelled state |
 | `cancellationReasonCode` | string or null | no | Controlled code |
 | `createdByUserId` | ObjectId or null | no | Null for unauthenticated public booking |
@@ -108,6 +110,8 @@ Each service snapshot contains `serviceId`, `staffServiceAssignmentId`, `name`, 
 | `updatedAt` | Date | yes | UTC timestamp |
 
 ## Relationships
+
+The developer approved the Phase 4 additions `scheduleHistory[].staffSnapshot` and `statusHistory[].completionParticipants`. Each newly recorded reschedule stores the prior appointment display snapshot in the same transaction, alongside the prior profile, interval and service assignment snapshots. Never reconstruct past names from the current profile. Each newly recorded completion stores a strict object of `staffProfileId`, `staffUserId` and `staffMembershipId`, resolved from the final appointment assignment and authoritative same business staff membership and user records. The event actor remains the person recording completion and need not be the serving professional. History is append only. Legacy missing evidence remains missing, requires no backfill and cannot establish verified future rating relationships. Historical identifiers never grant current authentication or authorization. These additions change no index or migration record.
 
 The actual professional is the existing slot reservation staffProfileId. holdIntent does not duplicate an assigned professional. Its requestedStaffProfileId is a preference that must match that owner for SPECIFIC. The requested service start can differ from the first occupied slot because of buffers. Only anchors carry original intent metadata. All sibling rows share the resolved holdRequestFingerprint, ownership group, version and expiry. Legacy holds lacking required intent cannot convert and require a new hold. No backfill or index migration accompanies these approved additions.
 
@@ -411,3 +415,5 @@ Phase 1 evidence is in the [implementation report](../verification/spec-0006-pha
 Phase 2 implements advisory availability and deterministic professional selection. The public endpoint accepts ordered `serviceIds`, inclusive `fromDate` and `toDate` and a specific profile or `staffSelection=ANY`. It evaluates full service timing, calendars, logical hold expiry, BOOKED rows and appointment overlaps. It never acquires slots. [Phase 2 evidence](../verification/spec-0006-phase-2-implementation.md) records the contract, technical limits and Phase 3 handoff. Full transactional booking acceptance remains pending.
 
 Phase 3 adds transaction fenced direct and assisted creation, temporary holds and conversion, purpose scoped guest grants and verified lookup. [Implementation and verification report](../verification/spec-0006-phase-3-implementation.md). Appointment management and the remaining lifecycle actions belong to Phase 4. Booking signing configuration, index verification and transaction readiness are required before enabling writes.
+
+Phase 4 implements protected listing and detail, manual confirmation, explicit pending resolution, cancellation, assisted rescheduling, start, completion and manual no show. The approved history objects preserve prior staff display snapshots and authoritative completion participants. Event versions and stable operation events prevent duplicate effects; reservation replacement and history commit together. Security exception review derives lost eligibility without delaying suspension. Financial snapshots, guest grant expiry and the four SPEC 0004 production release gates remain preserved. [Phase 4 implementation and verification](../verification/spec-0006-phase-4-implementation.md). Later integration and final acceptance require explicit Phase 5 and Phase 6 assignment.

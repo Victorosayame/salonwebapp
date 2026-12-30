@@ -51,6 +51,13 @@ const event = new Schema(
     },
     actorId: { type: Schema.Types.ObjectId, default: null },
     reasonCode: { type: String, default: null },
+    completionParticipants: {
+      type: new Schema(
+        { staffProfileId: id, staffUserId: id, staffMembershipId: id },
+        options,
+      ),
+      default: null,
+    },
   },
   options,
 );
@@ -151,7 +158,9 @@ export const AppointmentSchema = new Schema(
       type: String,
       required: true,
       enum: ['NGN'],
-      default: 'NGN',
+      default: function (this: { isNew: boolean }) {
+        return this.isNew ? 'NGN' : undefined;
+      },
       immutable: true,
     },
     eventVersion: { ...amount, min: 1, default: 1 },
@@ -163,6 +172,13 @@ export const AppointmentSchema = new Schema(
             eventId: { type: String, required: true },
             version: amount,
             staffProfileId: id,
+            staffSnapshot: {
+              type: new Schema(
+                { displayName: { type: String, required: true } },
+                options,
+              ),
+              default: null,
+            },
             startAt: { type: Date, required: true },
             endAt: { type: Date, required: true },
             changedAt: { type: Date, required: true },
@@ -186,7 +202,100 @@ export const AppointmentSchema = new Schema(
     autoIndex: false,
   },
 );
+AppointmentSchema.post('init', function (doc) {
+  doc.$locals.history = JSON.stringify([
+    doc.statusHistory,
+    doc.scheduleHistory,
+  ]);
+  doc.$locals.persistedEventVersion = doc.eventVersion;
+});
+AppointmentSchema.pre(
+  ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne'],
+  function () {
+    const update: unknown = this.getUpdate();
+    if (!update || typeof update !== 'object') return;
+    const historyPath = (key: string) =>
+      /^(statusHistory|scheduleHistory)(\.|$)/.test(key);
+    if (
+      Array.isArray(update) ||
+      Object.entries(update as Record<string, unknown>).some(
+        ([key, value]) =>
+          historyPath(key) ||
+          (key.startsWith('$') &&
+            value &&
+            typeof value === 'object' &&
+            Object.entries(value as Record<string, unknown>).some(
+              ([path, target]) =>
+                historyPath(path) ||
+                (key === '$rename' &&
+                  typeof target === 'string' &&
+                  historyPath(target)),
+            )),
+      )
+    )
+      throw new Error(
+        'History is immutable outside controlled lifecycle transactions',
+      );
+  },
+);
 AppointmentSchema.pre('validate', function () {
+  const captured = this.$locals.history as string | undefined;
+  if (captured) {
+    const [status, schedule] = JSON.parse(captured) as [unknown[], unknown[]];
+    if (
+      JSON.stringify(this.statusHistory.slice(0, status.length)) !==
+        JSON.stringify(status) ||
+      JSON.stringify(this.scheduleHistory.slice(0, schedule.length)) !==
+        JSON.stringify(schedule)
+    )
+      this.invalidate('statusHistory', 'History is immutable');
+  }
+  for (const e of this.statusHistory) {
+    if (
+      e.version >
+        ((this.$locals.persistedEventVersion as number | undefined) ?? 0) &&
+      e.status === 'COMPLETED' &&
+      !e.completionParticipants
+    )
+      this.invalidate(
+        'statusHistory',
+        'New completion requires participant evidence',
+      );
+    if (
+      e.completionParticipants &&
+      (e.status !== 'COMPLETED' ||
+        !e.completionParticipants.staffProfileId.equals(this.staffProfileId))
+    )
+      this.invalidate('statusHistory', 'Invalid completion participants');
+  }
+  for (const e of this.scheduleHistory)
+    if (
+      e.version >
+        ((this.$locals.persistedEventVersion as number | undefined) ?? 0) &&
+      !e.staffSnapshot
+    )
+      this.invalidate(
+        'scheduleHistory',
+        'New reschedule requires previous staff snapshot',
+      );
+  for (const e of this.scheduleHistory) {
+    if (
+      e.version <=
+      ((this.$locals.persistedEventVersion as number | undefined) ?? 0)
+    )
+      continue;
+    if (
+      !e.services.length ||
+      !this.statusHistory.some(
+        (status) =>
+          status.eventId === e.eventId && status.version === e.version,
+      )
+    )
+      this.invalidate(
+        'scheduleHistory',
+        'Reschedule requires matching lifecycle event and prior services',
+      );
+  }
   if (
     !this.isNew &&
     ['services', 'customerSnapshot', 'depositPolicySnapshot'].some((path) =>

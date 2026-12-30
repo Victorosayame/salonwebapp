@@ -239,12 +239,14 @@ An appointment is the canonical booking record for online bookings, staff create
 | `paymentVersion` | integer | yes | Increased by each committed payment or refund |
 | `currency` | string | yes | `NGN` |
 | `eventVersion` | integer | yes | Monotonic appointment event version |
-| `statusHistory` | array | yes | Event id, version, state, time, actor, and reason code |
-| `scheduleHistory` | array | yes | Event id, version, prior staff and interval snapshots for reschedules |
+| `statusHistory` | array | yes | Event id, version, state, time, actor, reason, and completionParticipants for new completion events |
+| `scheduleHistory` | array | yes | Event id, version, prior staff identity and staffSnapshot display name, interval and service snapshots for reschedules |
 | `cancelledAt` | Date or null | no | UTC instant |
 | `cancellationReasonCode` | string or null | no | Controlled reason, not unrestricted sensitive text |
 
 Appointment states are `PENDING`, `PENDING_PAYMENT`, `CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, and `NO_SHOW`.
+
+Approved Phase 4 history additions are strict embedded objects. New schedule history entries include `staffSnapshot: { displayName }`, copied from the appointment before reassignment, never from a later profile lookup. New COMPLETED status events include `completionParticipants: { staffProfileId, staffUserId, staffMembershipId }`, derived under transaction fences from the final assignment and its authoritative tenant membership and global user. The actor fields identify the recorder separately. The appointment retains the customer relationship and tenant. Existing history is immutable. Legacy missing snapshots remain absent and do not prove historical identities. No backfill, index or migration is introduced; the baseline remains 57 definitions and six unchanged migration records.
 
 Indexes:
 
