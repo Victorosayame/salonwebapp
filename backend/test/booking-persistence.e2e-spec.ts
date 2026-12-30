@@ -708,18 +708,98 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       f.booking.lookup(customerBooking.reference, undefined, f.actor),
     ).rejects.toThrow();
   });
+  // covers: AC-4, AC-6, AC-9. Both claimants race against physical expired rows.
+  it.each(['hold', 'booking'] as const)(
+    'Phase 5 gives expired-slot reclamation to the first %s transaction',
+    async (first) => {
+      const expired = await f.booking.hold(f.intent(), key());
+      await connection
+        .db!.collection('slotReservations')
+        .updateMany(
+          { businessId: f.businessId, reservationId: expired.reservationId },
+          { $set: { expiresAt: new Date(Date.now() - 1000) } },
+        );
+      const gate = barrier();
+      let paused = false;
+      const pause = async () => {
+        if (!paused) {
+          paused = true;
+          await gate.wait();
+        }
+      };
+      const prototype = mongoose.mongo.Collection.prototype;
+      const replace = Object.getOwnPropertyDescriptor(prototype, 'replaceOne')!
+        .value as typeof prototype.replaceOne;
+      jest.spyOn(prototype, 'replaceOne').mockImplementation(async function (
+        this: mongoose.mongo.Collection,
+        ...args: Parameters<typeof prototype.replaceOne>
+      ) {
+        if (
+          this.collectionName === 'slotReservations' &&
+          String(args[0].businessId) === String(f.businessId)
+        )
+          await pause();
+        const execute = replace.bind(this) as typeof prototype.replaceOne;
+        return execute(...args);
+      });
+      const boundary = reservations().collection;
+      const insert = boundary.insertOne.bind(
+        boundary,
+      ) as typeof boundary.insertOne;
+      // TTL may already have removed an expired row. Either acquisition path must serialize identically.
+      jest
+        .spyOn(reservations().collection, 'insertOne')
+        .mockImplementationOnce(async (...args: Parameters<typeof insert>) => {
+          await pause();
+          return insert(...args);
+        });
+      const hold = () => f.booking.hold(f.intent(), key());
+      const winner = first === 'hold' ? hold() : create();
+      await gate.entered;
+      const loser = first === 'hold' ? create() : hold();
+      const outcomes = Promise.allSettled([winner, loser]);
+      gate.release();
+      const result = await outcomes;
+      expect(result[0].status).toBe('fulfilled');
+      expect(result[1]).toMatchObject({
+        status: 'rejected',
+        reason: { response: { code: 'BOOKING_SLOT_UNAVAILABLE' } },
+      });
+      const rows = await reservations()
+        .find({ businessId: f.businessId })
+        .lean();
+      expect(rows).toHaveLength(2);
+      expect(new Set(rows.map((r) => r.reservationId)).size).toBe(1);
+      expect(rows[0].reservationId).not.toBe(expired.reservationId);
+      expect(
+        rows.every((r) => r.state === (first === 'hold' ? 'HOLD' : 'BOOKED')),
+      ).toBe(true);
+      await f.booking.release(expired.reservationId, expired.holdToken);
+      expect(
+        await reservations().countDocuments({ businessId: f.businessId }),
+      ).toBe(2);
+    },
+  );
+  // covers: AC-2, AC-13, AC-15. Both authoritative writer orderings use the same source fences.
   const kinds = [
     'price',
     'duration',
+    'assignment',
+    'category',
     'schedule',
     'staffSchedule',
     'staffStatus',
     'membership',
     'user',
+    'userSuspension',
   ] as const;
   for (const order of ['booking-first', 'edit-first'] as const)
     for (const kind of kinds)
       it('fences ' + kind + ' changes with ' + order, async () => {
+        const userStatus =
+          kind === 'userSuspension'
+            ? UserStatus.Suspended
+            : UserStatus.Deactivated;
         const edit = async () => {
           if (kind === 'price')
             return new CatalogueService(
@@ -744,6 +824,31 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
               { durationMinutes: 45, isActive: true },
               '"staff-profile-1"',
             );
+          if (kind === 'assignment')
+            return new StaffService(
+              connection,
+              f.profiles,
+              new UserRepository(f.users),
+            ).assign(
+              f.actor,
+              String(f.staffIds[0]),
+              String(f.serviceRecords[0]._id),
+              { durationMinutes: 30, isActive: false },
+              '"staff-profile-1"',
+            );
+          if (kind === 'category') {
+            const business = (await f.businesses.findById(f.businessId))!;
+            return new CatalogueService(
+              f.businesses,
+              f.services,
+              connection,
+            ).writeCategory(
+              f.actor,
+              { name: 'Updated fictional category' },
+              String(business.serviceCategories[0]._id),
+              '"category-1"',
+            );
+          }
           if (kind === 'schedule')
             return new SchedulingService(
               connection,
@@ -791,10 +896,10 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
               '"staff-profile-1"',
             );
           return runTransactionWithRetry(connection, async (session) => {
-            if (kind === 'user')
+            if (kind === 'user' || kind === 'userSuspension')
               return new UserRepository(f.users).updateStatus(
                 f.userIds[0],
-                UserStatus.Deactivated,
+                userStatus,
                 session,
               );
             await f.businesses.updateOne(
@@ -849,12 +954,13 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           const saved = await appointments().findById(booking.id);
           expect(saved!.services[0].priceKobo).toBe(10000);
           expect(saved!.services[0].durationMinutes).toBe(30);
+          expect(saved!.services[0].categoryName).toBe('Fictional category');
           expect(saved!.status).toBe('CONFIRMED');
         } else {
           // The real editor completes its authoritative write while the transaction remains open.
           const session = await connection.startSession();
           session.startTransaction();
-          if (kind !== 'user')
+          if (kind !== 'user' && kind !== 'userSuspension')
             await f.businesses.updateOne(
               { _id: f.businessId },
               { $inc: { catalogueWriteVersion: 1 } },
@@ -870,6 +976,22 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             await f.profiles.updateOne(
               { _id: f.staffIds[0] },
               { $set: { 'serviceAssignments.0.durationMinutes': 45 } },
+              { session },
+            );
+          if (kind === 'assignment')
+            await f.profiles.updateOne(
+              { _id: f.staffIds[0] },
+              { $set: { 'serviceAssignments.0.isActive': false } },
+              { session },
+            );
+          if (kind === 'category')
+            await f.businesses.updateOne(
+              { _id: f.businessId },
+              {
+                $set: {
+                  'serviceCategories.0.name': 'Updated fictional category',
+                },
+              },
               { session },
             );
           if (kind === 'schedule')
@@ -904,10 +1026,10 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
               { $set: { status: MembershipStatus.Suspended } },
               { session },
             );
-          if (kind === 'user')
+          if (kind === 'user' || kind === 'userSuspension')
             await new UserRepository(f.users).updateStatus(
               f.userIds[0],
-              UserStatus.Deactivated,
+              userStatus,
               session,
             );
           const pending = create().then(
@@ -925,7 +1047,18 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
                   ? outcome.value.services[0].priceKobo
                   : outcome.value.services[0].durationMinutes,
               ).toBe(kind === 'price' ? 20000 : 45);
+          } else if (kind === 'category') {
+            expect(outcome).toHaveProperty('value');
+            if ('value' in outcome)
+              expect(
+                (await appointments().findById(outcome.value.id).lean())!
+                  .services[0].categoryName,
+              ).toBe('Updated fictional category');
           } else expect(outcome).toHaveProperty('error');
         }
+        if (kind === 'userSuspension')
+          expect((await f.users.findById(f.userIds[0]).lean())!.status).toBe(
+            UserStatus.Suspended,
+          );
       });
 });

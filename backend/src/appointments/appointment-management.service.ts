@@ -486,6 +486,34 @@ export class AppointmentManagementService {
     );
     if (result.matchedCount !== 1) throw fail('APPOINTMENT_VERSION_CONFLICT');
   }
+  private assertOperationAccess(
+    row: Row,
+    member: Membership,
+    kind: string,
+    input: unknown,
+  ) {
+    this.canRead(row, member);
+    const administrator = managers.some((role) => member.roles.includes(role));
+    if (kind === 'RESCHEDULE') {
+      const override =
+        Array.isArray(input) && input[2] !== null && input[2] !== undefined;
+      if (
+        !desk.some((role) => member.roles.includes(role)) ||
+        (override && !administrator)
+      )
+        throw fail('APPOINTMENT_FORBIDDEN', 403);
+    } else if (
+      !administrator &&
+      !(
+        Array.isArray(input) &&
+        ['IN_PROGRESS', 'COMPLETED'].includes(input[0] as string) &&
+        member.roles.includes(MembershipRole.Staff) &&
+        member.staffProfileId?.equals(row.staffProfileId)
+      )
+    ) {
+      throw fail('APPOINTMENT_FORBIDDEN', 403);
+    }
+  }
   private async run(
     actor: AuthenticatedContext,
     id: string,
@@ -517,12 +545,7 @@ export class AppointmentManagementService {
               input[0] as string,
             );
           const { member } = await this.authority(actor, session);
-          this.canRead(row, member);
-          if (
-            kind === 'RESCHEDULE' &&
-            !desk.some((r) => member.roles.includes(r))
-          )
-            throw fail('APPOINTMENT_FORBIDDEN', 403);
+          this.assertOperationAccess(row, member, kind, input);
           if (row.statusHistory.some((e) => e.eventId === eventId))
             return this.projection(row, member, eventId);
           if (row.eventVersion !== version)
@@ -545,7 +568,7 @@ export class AppointmentManagementService {
       // Resolve a committed winner after an ambiguous result without applying the event twice.
       const { member } = await this.authority(actor);
       const row = await this.row(actor, id);
-      this.canRead(row, member);
+      this.assertOperationAccess(row, member, kind, input);
       if (row.statusHistory.some((e) => e.eventId === eventId))
         return this.projection(row, member, eventId);
       if (

@@ -700,4 +700,129 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       );
     },
   );
+  // covers: AC-7, AC-8, AC-10, AC-11. Force each meaningful lifecycle winner.
+  for (const kind of [
+    'confirmation',
+    'rescheduling',
+    'two-reschedules',
+  ] as const)
+    for (const ordering of ['first-request', 'second-request'] as const)
+      it(`Phase 5 orders ${kind} with ${ordering} winning`, async () => {
+        if (kind === 'confirmation')
+          await f.businesses.updateOne(
+            { _id: f.businessId },
+            {
+              $set: {
+                'bookingSettings.confirmationMode': ConfirmationMode.Manual,
+              },
+            },
+          );
+        const a = await create();
+        const first = () =>
+          kind === 'two-reschedules' ? move(a.id, 11) : cancel(a.id);
+        const second = () =>
+          kind === 'confirmation'
+            ? management.status(f.actor, a.id, tag(), { status: 'CONFIRMED' })
+            : move(a.id, 12);
+        const gate = barrier(),
+          stale = barrier();
+        const boundary = appointments().collection;
+        const replace = boundary.replaceOne.bind(
+          boundary,
+        ) as typeof boundary.replaceOne;
+        jest
+          .spyOn(boundary, 'replaceOne')
+          .mockImplementationOnce(
+            async (...args: Parameters<typeof boundary.replaceOne>) => {
+              await gate.wait();
+              return replace(...args);
+            },
+          );
+        const winning = ordering === 'first-request' ? first() : second();
+        await gate.entered;
+        const find = boundary.findOne.bind(boundary) as typeof boundary.findOne;
+        jest
+          .spyOn(boundary, 'findOne')
+          .mockImplementationOnce(
+            async (...args: Parameters<typeof boundary.findOne>) => {
+              const value = await find(...args);
+              await stale.wait();
+              return value;
+            },
+          );
+        const losing = ordering === 'first-request' ? second() : first();
+        const outcomes = Promise.allSettled([winning, losing]);
+        await stale.entered;
+        stale.release();
+        gate.release();
+        const results = await outcomes;
+        expect(results[0].status).toBe('fulfilled');
+        expect(results[1]).toMatchObject({
+          status: 'rejected',
+          reason: { response: { code: 'APPOINTMENT_VERSION_CONFLICT' } },
+        });
+        const row = (await appointments().findById(a.id).lean())!;
+        expect(row.eventVersion).toBe(2);
+        expect(row.statusHistory).toHaveLength(2);
+        expect(
+          await reservations().countDocuments({ appointmentId: a.id }),
+        ).toBe(row.status === 'CANCELLED' ? 0 : 2);
+        if (kind === 'two-reschedules')
+          expect(row.startAt).toEqual(
+            new Date(f.intent(ordering === 'first-request' ? 11 : 12).startAt),
+          );
+      });
+  // covers: AC-10, AC-11, AC-13. Current permission applies even to a known event.
+  it('Phase 5 denies privileged status replay after the actor loses management permission', async () => {
+    await f.businesses.updateOne(
+      { _id: f.businessId },
+      { $set: { 'bookingSettings.confirmationMode': ConfirmationMode.Manual } },
+    );
+    const actor = await staffActor();
+    await f.members.updateOne(
+      { _id: actor.membershipId },
+      { $set: { roles: [MembershipRole.Staff, MembershipRole.Manager] } },
+    );
+    const a = await create();
+    const confirmed = await management.status(actor, a.id, tag(), {
+      status: 'CONFIRMED',
+    });
+    await f.members.updateOne(
+      { _id: actor.membershipId },
+      { $set: { roles: [MembershipRole.Staff] } },
+    );
+    expect((await management.detail(actor, a.id)).status).toBe('CONFIRMED');
+    await expect(
+      management.status(actor, a.id, tag(), { status: 'CONFIRMED' }),
+    ).rejects.toMatchObject({ response: { code: 'APPOINTMENT_FORBIDDEN' } });
+    expect((await appointments().findById(a.id).lean())!.eventVersion).toBe(
+      confirmed.eventVersion,
+    );
+  });
+  // covers: AC-10, AC-11, AC-13. Desk rescheduling does not grant manager exceptions.
+  it('Phase 5 denies manager override replay after reduction to desk permissions', async () => {
+    const actor = await staffActor();
+    await f.members.updateOne(
+      { _id: actor.membershipId },
+      { $set: { roles: [MembershipRole.Staff, MembershipRole.Manager] } },
+    );
+    const a = await create();
+    await f.businesses.updateOne(
+      { _id: f.businessId },
+      { $set: { 'bookingSettings.cancellationNoticeMinutes': 10000 } },
+    );
+    const input = {
+      startAt: f.intent(11).startAt,
+      overrideReasonCode: 'MANAGER_EXCEPTION' as const,
+    };
+    await management.reschedule(actor, a.id, tag(), input);
+    await f.members.updateOne(
+      { _id: actor.membershipId },
+      { $set: { roles: [MembershipRole.Staff, MembershipRole.Receptionist] } },
+    );
+    await expect(
+      management.reschedule(actor, a.id, tag(), input),
+    ).rejects.toMatchObject({ response: { code: 'APPOINTMENT_FORBIDDEN' } });
+    expect((await appointments().findById(a.id).lean())!.eventVersion).toBe(2);
+  });
 });

@@ -210,3 +210,7 @@ Advisory availability and deterministic professional selection are implemented. 
 ## Phase 3 implementation
 
 The developer approved holdInputFingerprint and strict immutable holdIntent on new hold anchors. Phase 3 implements transaction fenced holds, direct and assisted booking, conversion, guest proof and verified lookup. New anchors preserve ordered original service intent and the SPECIFIC or ANY choice, while the existing staffProfileId remains actual ownership. Legacy holds missing intent fail safely. Changed resolved terms require reconfirmation. No new index, collection, backfill or migration record is introduced. The [Phase 3 report](spec-0006-phase-3-implementation.md) records actual verification and the remaining Phase 4 management responsibilities.
+
+## Phase 5 integration verification
+
+The developer accepted Phases 1 through 4 as the baseline. Phase 5 verifies the connected implemented APIs and adds outstanding concurrency and current permission replay evidence without adding features or changing persistence. The [Phase 5 report](spec-0006-phase-5-implementation.md) distinguishes new retaining cases from reused accepted evidence, records the corrected replay authorization defect, and preserves the 57 definition and six migration record baseline. Phase 6 acceptance, the four SPEC 0004 production gates and separately scoped interface and optional account releases remain pending.

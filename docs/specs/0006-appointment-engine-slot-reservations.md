@@ -1,7 +1,7 @@
 # SPEC 0006: Appointment Engine and Slot Reservations
 
 **Date:** 2026-11-30
-**Status:** Phases 1 through 3 accepted. Phase 4 management lifecycle implemented and verified for development review. Stage A accepted. Later integration and final acceptance remain pending.
+**Status:** Phases 1 through 4 accepted. Phase 5 integration and concurrency verification complete for development review. Stage A accepted. Phase 6 final acceptance remains pending.
 **Architecture decision:** Stage A, the Phase 3 hold anchor additions and the two Phase 4 history snapshots are approved. See the [readiness report](../verification/spec-0006-readiness.md).
 **Depends on:** SPEC 0002, SPEC 0003, SPEC 0004 and SPEC 0005
 
@@ -316,6 +316,7 @@ Changing selected services is not a reschedule. It requires a separately specifi
 9. CSRF protection applies to cookie authenticated writes.
 10. Logs omit contact details, hold tokens, and unrestricted notes.
 11. Error responses do not reveal whether a customer identity exists.
+12. An idempotent lifecycle replay and transaction result recovery must check the actor's current permission for the operation, not only appointment read access. A prior management event does not restore a removed role.
 
 ## Acceptance criteria
 
@@ -417,3 +418,5 @@ Phase 2 implements advisory availability and deterministic professional selectio
 Phase 3 adds transaction fenced direct and assisted creation, temporary holds and conversion, purpose scoped guest grants and verified lookup. [Implementation and verification report](../verification/spec-0006-phase-3-implementation.md). Appointment management and the remaining lifecycle actions belong to Phase 4. Booking signing configuration, index verification and transaction readiness are required before enabling writes.
 
 Phase 4 implements protected listing and detail, manual confirmation, explicit pending resolution, cancellation, assisted rescheduling, start, completion and manual no show. The approved history objects preserve prior staff display snapshots and authoritative completion participants. Event versions and stable operation events prevent duplicate effects; reservation replacement and history commit together. Security exception review derives lost eligibility without delaying suspension. Financial snapshots, guest grant expiry and the four SPEC 0004 production release gates remain preserved. [Phase 4 implementation and verification](../verification/spec-0006-phase-4-implementation.md). Later integration and final acceptance require explicit Phase 5 and Phase 6 assignment.
+
+Phase 5 verifies connected HTTP journeys across discovery, availability, holds, conversion, guest access and management using real session, CSRF and rate services on the retaining test database. It adds missing ordered race evidence, preserves all accepted schemas and database definitions, and corrects lifecycle replay permission checks after a role reduction. Accepted earlier evidence is reused rather than repeating the entire Atlas matrix. [Phase 5 integration report](../verification/spec-0006-phase-5-implementation.md) records exact fresh and reused evidence, remaining optional account and interface boundaries, and the Phase 6 acceptance handoff. No SPEC 0007 feature is implemented.

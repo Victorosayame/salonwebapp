@@ -57,6 +57,8 @@ Administrative policy is centred on `OWNER`, `MANAGER`, and `STAFF`. The persist
 - Never rely on hidden frontend navigation as authorisation.
 
 ## API protection
+
+Appointment lifecycle retries recheck current operation permission before returning a recorded event, including transaction result recovery. A formerly privileged actor who now has assigned STAFF read access cannot replay an administrative confirmation or cancellation. Current tenant, membership and assignment rules remain authoritative; historical events do not restore prior privileges. [SPEC 0006 Phase 5 verification](../verification/spec-0006-phase-5-implementation.md).
 - DTO validation.
 - SPEC 0004 uses a reusable NestJS rate limiter with configurable endpoint, IP and account policies, an atomic MongoDB store behind an interface, explicit trusted ingress, and `429` responses with `Retry-After`. Public booking rate limits remain in their owning specification.
 - Phase 1 counts admitted attempts before credential work. Bucket keys use HMAC, and forwarding headers influence IP limits only through configured trusted proxy ingress.
