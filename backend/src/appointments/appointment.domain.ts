@@ -33,7 +33,9 @@ export function canTransition(
   )
     return false;
   if (
-    (to === 'CONFIRMED' || (from === 'PENDING_PAYMENT' && to === 'PENDING')) &&
+    (to === 'CONFIRMED' ||
+      to === 'IN_PROGRESS' ||
+      (from === 'PENDING_PAYMENT' && to === 'PENDING')) &&
     !depositSatisfied
   )
     return false;

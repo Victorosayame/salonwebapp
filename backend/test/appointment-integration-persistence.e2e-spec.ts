@@ -128,13 +128,13 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
           'verify',
           'appointment-integration-preflight',
         ),
-      ).toEqual({ created: 0, verified: 57 });
+      ).toEqual({ created: 0, verified: 69 });
       ledger = await connection.db
         .collection('databaseMigrations')
         .find()
         .sort({ migrationId: 1 })
         .toArray();
-      expect(ledger).toHaveLength(6);
+      expect(ledger).toHaveLength(7);
       f = await bookingFixture(connection);
       const business = (await f.businesses.findById(f.businessId).lean())!;
       await f.businesses.create({
@@ -318,7 +318,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
               'verify',
               'appointment-integration-postflight',
             ),
-          ).toEqual({ created: 0, verified: 57 });
+          ).toEqual({ created: 0, verified: 69 });
           expect(
             await connection
               .db!.collection('databaseMigrations')

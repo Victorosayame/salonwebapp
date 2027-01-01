@@ -4,7 +4,7 @@ A premium, custom-branded booking and business management platform for a Nigeria
 
 ## Project status
 
-The monorepo includes authentication, catalogue and staff management, schedules, advisory availability and transactional booking and appointment management APIs. SPEC 0006 is development complete within its approved backend scope; see the [final acceptance and SPEC 0007 handoff](docs/verification/spec-0006-final-acceptance.md). The frontend includes the accepted authentication and staff integration surfaces. The full booking frontend, customer-only account release and payment features remain separately scoped. All four authentication production release gates remain open.
+The monorepo includes authentication, catalogue and staff management, schedules, advisory availability and transactional booking and appointment management APIs. SPEC 0006 is development complete within its approved backend scope; see the [final acceptance and SPEC 0007 handoff](docs/verification/spec-0006-final-acceptance.md). The frontend includes the accepted authentication and staff integration surfaces. SPEC 0007 Phase 1 adds payment/event persistence and internal financial counter foundations; see the [implementation report](docs/verification/spec-0007-phase-1-implementation.md). Payment execution, the full booking frontend and customer-only account release remain separately scoped. All four authentication production release gates remain open.
 
 Booking routes require the server signing keyring documented in `.env.example` and verify the managed index baseline and transaction support before accepting writes.
 

@@ -51,6 +51,19 @@ const event = new Schema(
     },
     actorId: { type: Schema.Types.ObjectId, default: null },
     reasonCode: { type: String, default: null },
+    eventType: {
+      type: String,
+      enum: [
+        'BOOKING_CREATED',
+        'STATUS_CHANGED',
+        'RESCHEDULED',
+        'PAYMENT_SUCCEEDED',
+        'REFUND_SUCCEEDED',
+        'DEPOSIT_EXPIRED',
+      ],
+      default: null,
+    },
+    paymentId: { type: Schema.Types.ObjectId, default: null },
     completionParticipants: {
       type: new Schema(
         { staffProfileId: id, staffUserId: id, staffMembershipId: id },
@@ -154,6 +167,24 @@ export const AppointmentSchema = new Schema(
     paidKobo: { ...amount, default: 0 },
     refundedKobo: { ...amount, default: 0 },
     paymentVersion: { ...amount, default: 0 },
+    depositSatisfiedAt: { type: Date, default: null },
+    depositSatisfiedEventId: { type: String, default: null },
+    depositExpiresAt: { type: Date, default: null, immutable: true },
+    depositExpiryPolicySnapshot: {
+      type: new Schema(
+        {
+          minutes: { type: Number, enum: [15], required: true },
+          version: { type: Number, enum: [1], required: true },
+        },
+        options,
+      ),
+      default: null,
+      immutable: true,
+    },
+    depositReconcileAfter: { type: Date, default: null },
+    depositLeaseOwner: { type: String, default: null, maxlength: 128 },
+    depositLeaseClaimId: { type: String, default: null, maxlength: 128 },
+    depositLeaseExpiresAt: { type: Date, default: null },
     currency: {
       type: String,
       required: true,
@@ -203,6 +234,9 @@ export const AppointmentSchema = new Schema(
   },
 );
 AppointmentSchema.post('init', function (doc) {
+  doc.$locals.depositSatisfied = doc.depositSatisfiedAt
+    ? [doc.depositSatisfiedAt.getTime(), doc.depositSatisfiedEventId]
+    : null;
   doc.$locals.history = JSON.stringify([
     doc.statusHistory,
     doc.scheduleHistory,
@@ -215,7 +249,9 @@ AppointmentSchema.pre(
     const update: unknown = this.getUpdate();
     if (!update || typeof update !== 'object') return;
     const historyPath = (key: string) =>
-      /^(statusHistory|scheduleHistory)(\.|$)/.test(key);
+      /^(statusHistory|scheduleHistory|depositSatisfiedAt|depositSatisfiedEventId)(\.|$)/.test(
+        key,
+      );
     if (
       Array.isArray(update) ||
       Object.entries(update as Record<string, unknown>).some(
@@ -239,6 +275,55 @@ AppointmentSchema.pre(
   },
 );
 AppointmentSchema.pre('validate', function () {
+  const originalSatisfied = this.$locals.depositSatisfied as
+    [number, string] | null | undefined;
+  if (
+    originalSatisfied &&
+    (this.depositSatisfiedAt?.getTime() !== originalSatisfied[0] ||
+      this.depositSatisfiedEventId !== originalSatisfied[1])
+  )
+    this.invalidate(
+      'depositSatisfiedAt',
+      'Historical deposit satisfaction is immutable',
+    );
+  if (
+    Boolean(this.depositSatisfiedAt) !== Boolean(this.depositSatisfiedEventId)
+  )
+    this.invalidate(
+      'depositSatisfiedAt',
+      'Historical satisfaction requires its event',
+    );
+  if (
+    this.depositSatisfiedEventId &&
+    !this.statusHistory.some(
+      (e) =>
+        e.eventId === this.depositSatisfiedEventId &&
+        e.eventType === 'PAYMENT_SUCCEEDED',
+    )
+  )
+    this.invalidate(
+      'depositSatisfiedEventId',
+      'Satisfaction requires payment history',
+    );
+  if (
+    this.depositExpiresAt &&
+    (this.depositRequiredKobo <= 0 ||
+      !this.depositExpiryPolicySnapshot ||
+      +this.depositExpiresAt > +this.startAt)
+  )
+    this.invalidate('depositExpiresAt', 'Invalid required deposit deadline');
+  if (!this.depositExpiresAt && this.depositExpiryPolicySnapshot)
+    this.invalidate('depositExpiryPolicySnapshot', 'Deadline required');
+  if (
+    [
+      this.depositLeaseOwner,
+      this.depositLeaseClaimId,
+      this.depositLeaseExpiresAt,
+    ].filter(Boolean).length %
+      3 !==
+    0
+  )
+    this.invalidate('depositLeaseOwner', 'Incomplete deposit lease');
   const captured = this.$locals.history as string | undefined;
   if (captured) {
     const [status, schedule] = JSON.parse(captured) as [unknown[], unknown[]];
@@ -255,7 +340,13 @@ AppointmentSchema.pre('validate', function () {
       e.version >
         ((this.$locals.persistedEventVersion as number | undefined) ?? 0) &&
       e.status === 'COMPLETED' &&
-      !e.completionParticipants
+      !e.completionParticipants &&
+      !(
+        ['PAYMENT_SUCCEEDED', 'REFUND_SUCCEEDED'].includes(e.eventType ?? '') &&
+        this.statusHistory.some(
+          (prior) => prior.version < e.version && prior.status === 'COMPLETED',
+        )
+      )
     )
       this.invalidate(
         'statusHistory',
@@ -359,7 +450,8 @@ AppointmentSchema.pre('validate', function () {
       this.invalidate('refundedKobo', 'Refund exceeds payments');
     if (
       ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(this.status) &&
-      this.paidKobo - this.refundedKobo < required
+      this.paidKobo - this.refundedKobo < required &&
+      !this.depositSatisfiedAt
     )
       this.invalidate('status', 'Unmet deposit');
     if (

@@ -18,6 +18,7 @@ import {
   scheduleIndexManifest,
 } from './core-indexes';
 import { migrationCollection, type MigrationRecord } from './migration-record';
+import { managePaymentIndexes, paymentIndexManifest } from './payment-indexes';
 
 interface MigrationStore {
   find(migrationId: string): Promise<MigrationRecord | null>;
@@ -93,7 +94,8 @@ export async function deployDatabaseIndexes(
     | 'auth-baseline'
     | 'catalogue-baseline'
     | 'staff-baseline'
-    | 'schedule-baseline' = 'all',
+    | 'schedule-baseline'
+    | 'appointment-baseline' = 'all',
 ) {
   const records = db.collection<MigrationRecord>(migrationCollection);
   let created = 0;
@@ -218,5 +220,25 @@ export async function deployDatabaseIndexes(
     );
   else await recordMigration(store, appointmentMigration, appliedBy);
   const appointments = await manageAppointmentIndexes(db, 'verify');
-  return { created, verified: scheduleBaseline + appointments.verified };
+  const appointmentBaseline = scheduleBaseline + appointments.verified;
+  if (scope === 'appointment-baseline')
+    return { created, verified: appointmentBaseline };
+  const paymentMigration: Migration = {
+    id: '0007-payments-provider-events',
+    checksum: createHash('sha256')
+      .update(JSON.stringify(paymentIndexManifest()))
+      .digest('hex'),
+    apply: async () => {
+      created += (await managePaymentIndexes(db, 'create')).created;
+    },
+  };
+  const paymentRecord = await store.find(paymentMigration.id);
+  if (paymentRecord) assertMigrationChecksum(paymentMigration, paymentRecord);
+  else if (mode === 'verify')
+    throw new IndexDeploymentError(
+      'Missing migration record: ' + paymentMigration.id,
+    );
+  else await recordMigration(store, paymentMigration, appliedBy);
+  const payments = await managePaymentIndexes(db, 'verify');
+  return { created, verified: appointmentBaseline + payments.verified };
 }

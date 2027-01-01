@@ -1,5 +1,15 @@
 # API Contracts
 
+## Stage A acceptance and Phase 1 authorization (2026-12-31)
+
+The developer explicitly accepted Stage A, policies D1 through D11 and the nineteen-index additive plan. The consolidated decision report in the conversation is the approval record. Phase 1 alone is authorized: payment/event/refund persistence, financial invariants, internal atomic counter foundations, deposit expiry persistence and migration 0007 (12 indexes, total 69; seven ledger records). Online collection, provider calls, actual payments/refunds, operational expiry, review implementation, notification workers and checkout UI remain deferred. Reviews add four indexes only in Phase 4; notifications add three only in Phase 5.
+
+Acceptance clarifications: providerPaidAt is verified provider occurrence time, receipt receivedAt is arrival time and verifiedAt/history at is local verification/processing time. Late verification never resurrects cancelled/expired appointments. Historical deposit satisfaction is separate from gross collected, successful refunded, reserved refunds and net retained amounts. Uncertainty is not definitive failure. Refund initiation and replay require current OWNER authority and backend verified password/TOTP reauthentication within ten minutes.
+
+Review-only proof never grants appointment management or payment access. Missing email leaves required deposit and confirmation obligations intact; it does not auto-confirm a booking. Online BALANCE/FULL enum values authorize no collection route. Timestamped webhook mode is explicitly approved without automatic legacy downgrade. Notification cleanup must not reopen historical delivery: originating operation replays return existing outcomes without re-enqueue, and automated recreation of purged historical intents is prohibited. Any future archive replay requires a separately approved deduplication strategy before use. This is the replay boundary accompanying the 30/90 day terminal-state retention policy.
+
+All four SPEC 0004 production gates remain open. Dedicated retaining database authorization is limited to salon_test_002, using existing dedicated credentials and fixture-only cleanup. No production/development database access, new dependency, commit or push is authorized.
+
 ## Summary
 
 The REST API uses appointment resources for the booking lifecycle. Public and protected routes never accept `businessId` as authorization scope. The API returns integer kobo amounts, UTC timestamps, and stable error codes.
@@ -214,7 +224,7 @@ Status PATCH accepts `{ status, reasonCode?, overrideReasonCode? }`. Cancellatio
 | `GET` | `/admin/customers` | Receptionist | Aggregate registered and guest customer history |
 | `GET` | `/admin/payments` | Manager | List payment records |
 | `POST` | `/admin/payments` | Receptionist | Record a verified manual payment |
-| `POST` | `/admin/payments/:id/refunds` | Owner or permitted manager | Record or request a refund |
+| `POST` | `/admin/payments/:id/refunds` | Proposed Owner with recent proof, pending SPEC 0007 D3 | Record or request a refund |
 | `PATCH` | `/admin/reviews/:id/status` | Manager | Moderate a review |
 | `GET` | `/admin/notifications` | Manager | Inspect delivery state |
 | `GET` | `/admin/analytics/overview` | Manager | Business metrics from successful payments and appointments |
@@ -235,34 +245,18 @@ Exact role permissions remain server side policy decisions in the owning specifi
 | Replace business hours | `If-Match`; seven ISO weekdays in `openingHours`; dated `closures` | New hours version and ETag | `400`, `401`, `403`, `404`, `409 BUSINESS_HOURS_VERSION_CONFLICT`, `422` |
 
 Staff schedule detail returns version zero and `configured: false` before setup. Both replacements require session CSRF. The staff effective date must equal the current local date in the business timezone. A linked active STAFF membership can read only its own schedule. Reasons may appear in protected staff schedule responses. Public directory and opening hours responses do not expose them. The confirmed appointment conflict belongs to SPEC 0006.
-| Record manual payment | `Idempotency-Key`; appointment id; kind; integer amount kobo; method; optional safe note | Payment id; status; appointment paid, refunded, and balance totals | `403`, `404`, `409 IDEMPOTENCY_CONFLICT`, `409 PAYMENT_BALANCE_CONFLICT`, `422` |
-| Record refund | `Idempotency-Key`; original payment id; integer amount kobo; controlled reason | Refund id; status; remaining refundable amount; appointment balance | `403`, `404`, `409 REFUND_AMOUNT_CONFLICT`, `422` |
-| Submit review | Appointment reference; signed guest token header or authenticated ownership; integer rating; plain text comment | Review id and `PENDING` status | `401`, `404`, `409 REVIEW_ALREADY_EXISTS`, `422`, `429` |
-| Moderate review | Target status; controlled reason for hidden or rejected | Review id; status; publication time when published | `403`, `404`, `409 REVIEW_STATE_CONFLICT`, `422` |
 
 Canonical request normalization occurs before idempotency fingerprinting. Strings are trimmed, email is lowercase, phone is E.164, ObjectIds use lowercase hexadecimal, timestamps use UTC ISO form, and service order remains significant.
 
-## Review endpoints
+## SPEC 0007 proposed endpoints
 
-These endpoints describe the earlier customer to staff draft. SPEC 0007 now owns a two way rating reconciliation. No rating endpoint is implementation ready until public customer to staff visibility, private staff to customer access, duplicate prevention, submission periods, moderation, and aggregation are finalized.
+The [Stage A readiness API table](../verification/spec-0007-readiness.md#proposed-http-contracts) defines exact proposed inputs, authority, outputs and errors. Earlier undeployed payment and review DTO placeholders are replaced by that table. No payment/rating/notification route is implemented by this documentation update.
 
-| Method | Route | Purpose |
-|---|---|---|
-| `POST` | `/public/reviews` | Submit one verified review for a completed appointment |
-| `GET` | `/public/reviews` | List published reviews with safe public fields |
+Keep `/payments/provider/initialize`, `/payments/provider/webhook`, `/public/reviews`, `/admin/payments`, `/admin/reviews/:id/status` and `/admin/notifications` under `/api/v1`. Proposed additions cover scoped payment status, management reconciliation/refund reads and serving staff customer feedback. Do not duplicate these with `/business/*` aliases.
 
-Review submission requires authenticated appointment ownership or the valid signed guest appointment access token. A reference alone is insufficient.
+Initialization derives amountKobo from immutable deposit snapshots and requires appointment ownership proof. Callbacks never credit money. Raw signature admission stores a durable receipt before asynchronous exact server verification. Refunds use reserved cumulative limits and stable references. Customer comments are optional; staff feedback stays PRIVATE and requires current serving authority. The proposed separate review grant does not extend appointment access or add customer sign in.
 
-## Payment provider endpoints
-
-Provider routes are added only after a gateway is approved.
-
-| Method | Route | Purpose |
-|---|---|---|
-| `POST` | `/payments/provider/initialize` | Create a server controlled payment attempt |
-| `POST` | `/payments/provider/webhook` | Verify signature and process an idempotent provider event |
-
-The browser redirect is never proof of payment. The API marks a gateway payment successful only after server verification.
+Exact roles, ETags, pagination, errors and unresolved policy gates in readiness replace earlier generic payment/refund/review placeholders. Stage A is explicitly accepted.
 
 ## Appointment response values
 
@@ -316,3 +310,9 @@ Common status rules:
 Current acceptance: SPEC 0006 backend development is complete; this heading retains the original Phase 1 decision history. The [final acceptance](../verification/spec-0006-final-acceptance.md) maps the implemented API and evidence. Registered customer ownership has service-level verification, while a customer-only sign-in release and full booking frontend remain separately scoped. Public directory bookingEligible remains the accepted placeholder; public availability supplies advisory starts and booking transactions revalidate authoritatively. No payment, rating or appointment notification endpoint is added by final acceptance.
 
 Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.
+
+## SPEC 0007 Phase 1 persistence boundary
+
+Payment and provider event schemas, internal financial counter/refund reservation helpers, nullable appointment deadline and historical satisfaction evidence, and the independent migration 0007 manifest are implemented. The authorized retaining target uses 69 managed indexes and seven ledger records, preserving the original 57 definitions and six digests. Review and notification indexes remain deferred. See the [Phase 1 implementation and verification report](../verification/spec-0007-phase-1-implementation.md).
+
+This adds no payment/provider/refund HTTP route, gateway adapter, webhook verification, actual collection/refund, review credential or notification worker. Internal success evidence in tests is fictional and is not external payment verification. Existing required deposit rules still gate confirmation and service entry; historical satisfaction permits preserving completed visits after refunds but never substitutes for current funds when starting a visit. Phase 2 and Phase 3 require separate assignments. All existing production release gates remain open.

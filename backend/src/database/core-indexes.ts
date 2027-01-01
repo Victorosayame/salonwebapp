@@ -36,7 +36,7 @@ const authSchemas = [
 
 export class IndexDeploymentError extends Error {}
 
-function declaredIndexes(schema: Schema) {
+export function declaredIndexes(schema: Schema) {
   return schema.indexes().map(([key, options]) => {
     if (!options.name) {
       throw new IndexDeploymentError(
@@ -173,7 +173,7 @@ async function inspectIndexes(db: Database, selectedSchemas: Schema[]) {
   return { missing, conflicts, verified };
 }
 
-async function manageIndexes(
+export async function manageIndexes(
   db: Database,
   mode: IndexMode,
   selectedSchemas: Schema[],

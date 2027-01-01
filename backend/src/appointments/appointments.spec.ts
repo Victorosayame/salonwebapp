@@ -13,6 +13,15 @@ function input() {
   return value;
 }
 describe('appointment foundation', () => {
+  it('requires current deposit satisfaction when starting even if it was paid historically', () => {
+    const start = new Date('2027-01-05T09:00Z');
+    expect(
+      canTransition('CONFIRMED', 'IN_PROGRESS', start, start, 'STAFF', false),
+    ).toBe(false);
+    expect(
+      canTransition('CONFIRMED', 'IN_PROGRESS', start, start, 'STAFF', true),
+    ).toBe(true);
+  });
   it('declares exactly eleven named managed indexes', () => {
     expect(
       appointmentIndexManifest().reduce((n, m) => n + m.indexes.length, 0),

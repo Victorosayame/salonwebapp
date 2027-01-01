@@ -1,5 +1,15 @@
 # Security Requirements
 
+## Stage A acceptance and Phase 1 authorization (2026-12-31)
+
+The developer explicitly accepted Stage A, policies D1 through D11 and the nineteen-index additive plan. The consolidated decision report in the conversation is the approval record. Phase 1 alone is authorized: payment/event/refund persistence, financial invariants, internal atomic counter foundations, deposit expiry persistence and migration 0007 (12 indexes, total 69; seven ledger records). Online collection, provider calls, actual payments/refunds, operational expiry, review implementation, notification workers and checkout UI remain deferred. Reviews add four indexes only in Phase 4; notifications add three only in Phase 5.
+
+Acceptance clarifications: providerPaidAt is verified provider occurrence time, receipt receivedAt is arrival time and verifiedAt/history at is local verification/processing time. Late verification never resurrects cancelled/expired appointments. Historical deposit satisfaction is separate from gross collected, successful refunded, reserved refunds and net retained amounts. Uncertainty is not definitive failure. Refund initiation and replay require current OWNER authority and backend verified password/TOTP reauthentication within ten minutes.
+
+Review-only proof never grants appointment management or payment access. Missing email leaves required deposit and confirmation obligations intact; it does not auto-confirm a booking. Online BALANCE/FULL enum values authorize no collection route. Timestamped webhook mode is explicitly approved without automatic legacy downgrade. Notification cleanup must not reopen historical delivery: originating operation replays return existing outcomes without re-enqueue, and automated recreation of purged historical intents is prohibited. Any future archive replay requires a separately approved deduplication strategy before use. This is the replay boundary accompanying the 30/90 day terminal-state retention policy.
+
+All four SPEC 0004 production gates remain open. Dedicated retaining database authorization is limited to salon_test_002, using existing dedicated credentials and fixture-only cleanup. No production/development database access, new dependency, commit or push is authorized.
+
 ## Authentication
 - Argon2id password hashing.
 - Email verification before protected administrative access.
@@ -103,3 +113,19 @@ SPEC 0006 Phase 4 management requires current tenant sessions and CSRF on writes
 Final SPEC 0006 development acceptance preserves these boundaries. The [final report](../verification/spec-0006-final-acceptance.md#signing-and-operational-requirements) records signing configuration, key retention through grant expiry and all four still-open SPEC 0004 production gates. Protected lifecycle replay rechecks current tenant, role and assignment before both ordinary and recovery replay; historical event authorship is insufficient. Completion participant identifiers are historical evidence for future SPEC 0007 eligibility, never current authorization.
 
 Stage A and all ten booking policies were accepted by the developer. Honour configurable notice (default zero), horizon (default 30 days), five minute holds, explicit manual and deposit resolution, assisted cancellation and moves under configured notice, manual no show after 15 minutes, signed tenant and appointment bound guest grants with purpose, expiry and revocation, 409 for incompatible changes to unresolved visits, and immediate security suspension with existing visits preserved for management review. Expired holds are reclaimable without TTL. Appointment reservations never expire through hold cleanup. Payments remain unverified until SPEC 0007 evidence exists. Preserve complete ordered snapshots and never silently move or cancel appointments. Phase 1 implements persistence and domain foundations only.
+
+## SPEC 0007 proposed integration controls
+
+The [readiness proposal](../verification/spec-0007-readiness.md) contains the dated official provider contracts and exact controls awaiting acceptance. Bounded raw body signature validation admits durable webhook receipts; server provider lookup must additionally verify exact reference, amount, currency and mode before ledger success. No redirect, arbitrary merchant selector or client status grants financial authority.
+
+Bind secret injection to the exact configured business, merchant and TEST/LIVE mode. Do not persist keys, card/bank details, raw provider payloads or guest tokens in logs/outbox. Recheck current role and scope before replay. Refunds reserve successful plus ambiguous amounts under approved authority and recent reauthentication.
+
+Completed event participants verify serving relationships; completion actor and historical identifiers are not current permission. Proposed REVIEW proof binds completion, fourteen day deadline and parent revocation, grants review only, and never extends APPOINTMENT access. If invitation credentials are accepted, generate a trusted origin fragment link at send time, not in stored general payloads or query strings. No phone identity merge or customer login expansion. Private customer feedback has no public projection, automated blacklist or price effect.
+
+Leases fence stale workers. Fixed provider idempotency and payload prevent unsafe resend; unknown delivery outside the deduplication window needs review. SENT means provider acceptance. Trusted HTTPS browser verification, live Resend delivery, production audit retention approval and coordinated deployment/rollback remain open SPEC 0004 gates.
+
+## SPEC 0007 Phase 1 persistence boundary
+
+Payment and provider event schemas, internal financial counter/refund reservation helpers, nullable appointment deadline and historical satisfaction evidence, and the independent migration 0007 manifest are implemented. The authorized retaining target uses 69 managed indexes and seven ledger records, preserving the original 57 definitions and six digests. Review and notification indexes remain deferred. See the [Phase 1 implementation and verification report](../verification/spec-0007-phase-1-implementation.md).
+
+This adds no payment/provider/refund HTTP route, gateway adapter, webhook verification, actual collection/refund, review credential or notification worker. Internal success evidence in tests is fictional and is not external payment verification. Existing required deposit rules still gate confirmation and service entry; historical satisfaction permits preserving completed visits after refunds but never substitutes for current funds when starting a visit. Phase 2 and Phase 3 require separate assignments. All existing production release gates remain open.

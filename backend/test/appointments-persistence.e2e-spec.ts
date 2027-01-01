@@ -45,14 +45,14 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       'create',
       'appointment-phase-1',
     );
-    expect(applied.verified).toBe(57);
+    expect(applied.verified).toBe(69);
     expect(
       await deployDatabaseIndexes(
         connection.db,
         'create',
         'appointment-replay',
       ),
-    ).toEqual({ created: 0, verified: 57 });
+    ).toEqual({ created: 0, verified: 69 });
     repository = new AppointmentRepository(connection);
   });
   afterAll(async () => {
@@ -67,7 +67,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
             'verify',
             'appointment-postflight',
           ),
-        ).toEqual({ created: 0, verified: 57 });
+        ).toEqual({ created: 0, verified: 69 });
         expect(
           (
             await connection

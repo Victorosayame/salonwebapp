@@ -1,5 +1,15 @@
 # Database Design
 
+## Stage A acceptance and Phase 1 authorization (2026-12-31)
+
+The developer explicitly accepted Stage A, policies D1 through D11 and the nineteen-index additive plan. The consolidated decision report in the conversation is the approval record. Phase 1 alone is authorized: payment/event/refund persistence, financial invariants, internal atomic counter foundations, deposit expiry persistence and migration 0007 (12 indexes, total 69; seven ledger records). Online collection, provider calls, actual payments/refunds, operational expiry, review implementation, notification workers and checkout UI remain deferred. Reviews add four indexes only in Phase 4; notifications add three only in Phase 5.
+
+Acceptance clarifications: providerPaidAt is verified provider occurrence time, receipt receivedAt is arrival time and verifiedAt/history at is local verification/processing time. Late verification never resurrects cancelled/expired appointments. Historical deposit satisfaction is separate from gross collected, successful refunded, reserved refunds and net retained amounts. Uncertainty is not definitive failure. Refund initiation and replay require current OWNER authority and backend verified password/TOTP reauthentication within ten minutes.
+
+Review-only proof never grants appointment management or payment access. Missing email leaves required deposit and confirmation obligations intact; it does not auto-confirm a booking. Online BALANCE/FULL enum values authorize no collection route. Timestamped webhook mode is explicitly approved without automatic legacy downgrade. Notification cleanup must not reopen historical delivery: originating operation replays return existing outcomes without re-enqueue, and automated recreation of purged historical intents is prohibited. Any future archive replay requires a separately approved deduplication strategy before use. This is the replay boundary accompanying the 30/90 day terminal-state retention policy.
+
+All four SPEC 0004 production gates remain open. Dedicated retaining database authorization is limited to salon_test_002, using existing dedicated credentials and fixture-only cleanup. No production/development database access, new dependency, commit or push is authorized.
+
 ## Summary
 
 The platform uses MongoDB Atlas through Mongoose. Application data uses shared collections, with `businessId` on every business owned document. The first release serves one salon, but the data model can support more salons without moving records into new collections.
@@ -312,98 +322,17 @@ Cancellation updates the appointment and deletes its booked slot records in one 
 
 The transaction runner retries the full operation only for MongoDB transient transaction errors. It retries commit for unknown commit results. Every retry uses the same idempotency key and bounded backoff. Validation failures, duplicate slot conflicts, and permission failures are not retried.
 
-## Payments
+## Payments, reviews and notifications (SPEC 0007 proposal)
 
-`payments` is an append preserving financial ledger. Amounts are positive integer kobo. Refunds are separate records linked to the original successful payment.
+Payment and provider event persistence are implemented in Phase 1; review and notification schemas remain undeployed. The [Stage A readiness report](../verification/spec-0007-readiness.md) replaces the earlier undeployed tables here with exact proposed fields and ordered index options. The [canonical specification](../specs/0007-payments-reviews-notifications.md) retains scope and acceptance criteria. Stage A is explicitly accepted.
 
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| `businessId` | ObjectId | yes | Tenant owner |
-| `appointmentId` | ObjectId | yes | Appointment in the same business |
-| `kind` | enum | yes | `DEPOSIT`, `BALANCE`, `FULL`, or `REFUND` |
-| `originalPaymentId` | ObjectId or null | no | Required for a refund |
-| `amountKobo` | integer | yes | Positive value |
-| `currency` | string | yes | `NGN` |
-| `method` | enum | yes | `CASH`, `BANK_TRANSFER`, `POS`, `PAYSTACK`, or `OTHER` |
-| `status` | enum | yes | `PENDING`, `SUCCEEDED`, `FAILED`, or `CANCELLED` |
-| `provider` | string or null | no | Gateway name when used |
-| `providerReference` | string or null | no | Server verified provider reference |
-| `providerEventIds` | string array | yes | Processed webhook event ids |
-| `idempotencyKey` | string | yes | Prevents duplicate recording |
-| `recordedByUserId` | ObjectId or null | no | Required for manual records |
-| `verifiedAt` | Date or null | no | Server verification time |
-| `failureCode` | string or null | no | Safe controlled code |
-| `refundedKobo` | integer | yes | Materialized successful refund total for an original charge |
-| `refundVersion` | integer | yes | Increased by each committed linked refund |
-| `eventVersion` | integer | yes | Monotonic payment lifecycle event version |
-| `statusHistory` | array | yes | Append only event id, version, status, time, actor, and reason |
+Propose `payments` for charge/refund rows, `paymentProviderEvents` for durable minimal webhook receipts, `reviews` for both directions and `notifications` as transactional outbox. No separate refund, customer, rating aggregate or queue collection. Records require trusted businessId; secrets and raw provider payloads are excluded. Reviews bind completion events and recorded serving participants, independently of current authorization.
 
-Indexes:
+Appointment additions cover prospective deposit deadlines/worker leases, historical deposit satisfaction and review grant metadata. The required deposit validator needs explicit reconciliation before post service refunds. Original appointment guest grants never extend silently. Missing legacy completion/deadline evidence is not backfilled.
 
-1. Unique `{ businessId: 1, idempotencyKey: 1 }`.
-2. Partial unique `{ businessId: 1, provider: 1, providerReference: 1 }` when a provider reference exists.
-3. `{ businessId: 1, appointmentId: 1, createdAt: 1 }`.
-4. `{ businessId: 1, status: 1, createdAt: -1 }`.
+Proposed migrations `0007-payments-provider-events`, `0008-two-way-reviews`, `0009-notification-outbox` add 12, 4 and 3 definitions, for totals 69, 73 and 76 with nine eventual ledger records. Preserve all original 57 definitions and six checksums. New appointment indexes must use a separate additive manifest outside the old dynamic schema enumeration. No deployment occurs in Stage A; exact names, key order, uniqueness and partial filters are in readiness.
 
-Appointment payment totals remain reconcilable from successful charge and refund records. The appointment also stores materialized `paidKobo`, `refundedKobo`, and `paymentVersion` fields so concurrent writes contend on one document. A refund transaction conditionally increments the original payment refund counters. Original successful payments remain `SUCCEEDED`; full refund state is derived from successful linked refund totals. The initial manual flow rejects overpayment. Frontend redirects and client supplied status never mark a payment successful.
-
-## Reviews
-
-The existing `reviews` section is a one direction draft. The SPEC 0007 roadmap now requires customer to staff and private staff to customer ratings, each linked to a verified completed appointment and unique per appointment and direction. Guest customer proof must work without customer authentication. SPEC 0007 must finalize the schema, indexes, visibility, moderation, submission period, and aggregation contract before any rating migration or code is implemented.
-
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| `businessId` | ObjectId | yes | Tenant owner |
-| `appointmentId` | ObjectId | yes | Completed appointment |
-| `customerUserId` | ObjectId or null | no | Registered reviewer when available |
-| `staffProfileId` | ObjectId | yes | Staff snapshot target |
-| `rating` | integer | yes | From 1 through 5 |
-| `comment` | string | yes | Length limited and sanitized |
-| `status` | enum | yes | `PENDING`, `PUBLISHED`, `HIDDEN`, or `REJECTED` |
-| `publishedAt` | Date or null | no | UTC instant |
-| `moderatedByUserId` | ObjectId or null | no | Owner or manager actor |
-
-Indexes:
-
-1. Unique `{ businessId: 1, appointmentId: 1 }`.
-2. `{ businessId: 1, status: 1, publishedAt: -1 }`.
-3. `{ businessId: 1, staffProfileId: 1, status: 1, publishedAt: -1 }`.
-
-Guest review submission requires the valid signed guest appointment access token. A public appointment reference alone is never sufficient.
-
-## Notifications
-
-`notifications` records delivery intent and result. The initial channel is email when configured. Automated WhatsApp messaging and SMS remain outside the initial scope.
-
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| `businessId` | ObjectId | yes | Tenant owner |
-| `appointmentId` | ObjectId or null | no | Related appointment |
-| `userId` | ObjectId or null | no | Related registered recipient |
-| `channel` | enum | yes | `EMAIL` initially |
-| `templateKey` | string | yes | Approved template identifier |
-| `recipient` | string | yes | Normalized delivery address |
-| `payload` | object | yes | Minimal template values, no secrets |
-| `status` | enum | yes | `PENDING`, `SENT`, `FAILED`, or `CANCELLED` |
-| `attemptCount` | integer | yes | Starts at zero |
-| `nextAttemptAt` | Date or null | no | UTC retry time |
-| `leaseOwner` | string or null | no | Worker identity during an active delivery claim |
-| `leaseExpiresAt` | Date or null | no | UTC time after which another worker may reclaim delivery |
-| `leaseClaimId` | string or null | no | Identifies the one claim authorized to record its outcome |
-| `providerReference` | string or null | no | Provider message reference |
-| `sourceEventId` | string | yes | Stable appointment or payment lifecycle event id |
-| `recipientHash` | string | yes | SHA 256 of the normalized recipient for safe idempotency |
-| `idempotencyKey` | string | yes | Business, event, template, channel, and recipient hash key |
-| `lastErrorCode` | string or null | no | Safe controlled code |
-| `sentAt` | Date or null | no | UTC instant |
-
-Indexes:
-
-1. Unique `{ businessId: 1, idempotencyKey: 1 }`.
-2. `{ businessId: 1, status: 1, nextAttemptAt: 1, leaseExpiresAt: 1 }`.
-3. `{ businessId: 1, appointmentId: 1, createdAt: 1 }`.
-
-Notification creation should occur with the business event when practical. Provider delivery occurs after the transaction commits so an external call never holds a database transaction open. A delivery worker claims one due record with an atomic update and a 60 second lease before calling the provider. The default maximum is four attempts with waits of 1 minute, 5 minutes, and 30 minutes after the first failure. `leaseOwner` comes from a random runtime instance id generated at process start.
+Gross paidKobo includes every verified successful charge. refundedKobo includes successful refund rows only; inflight/unknown refunds reserve refundable money separately. Financial effects, counters, events and enabled notification intent commit together; provider I/O stays outside retryable transactions. Late/duplicate funds never restore cancelled reservations. No TTL on financial/review history or BOOKED rows. Publication, refund, expiry, mail retry/retention and worker deployment decisions remain open.
 
 ## Time rules
 
@@ -463,8 +392,8 @@ Migrations must be safe to resume. Destructive field removal requires a separate
 
 1. Whether guest customer history needs a canonical `customers` collection instead of lookup by normalized appointment contact.
 2. The final retention periods for expired holds, failed notifications, personal contact data, and operational metadata.
-3. The payment gateway and its webhook event model.
-4. The email provider and retry schedule.
+3. Paystack is approved direction; the detailed Stage A webhook/reconciliation contract awaits acceptance.
+4. Existing Resend is approved direction; mail retry/retention and deployment policies await acceptance.
 5. Whether review publication is automatic or requires moderation.
 6. Whether a general append only audit log beyond SPEC 0004 authentication security events is required before a later compliance target.
 
@@ -477,3 +406,9 @@ SPEC 0006 Phase 1 deploys eleven additive indexes through 0006-appointment-slot-
 ## SPEC 0006 final acceptance boundary
 
 The appointment backend is development complete with the same 57 definitions and six migration checksums. Phase 6 changes no schema or migration and reuses accepted live preflight/postflight evidence. The [final report](../verification/spec-0006-final-acceptance.md) documents immutable monetary/deposit snapshots, historical serving participants and stable committed lifecycle events for SPEC 0007. Those records do not implement payments, ratings or durable notification intent. Legacy missing participant evidence cannot establish verified rating relationships.
+
+## SPEC 0007 Phase 1 persistence boundary
+
+Payment and provider event schemas, internal financial counter/refund reservation helpers, nullable appointment deadline and historical satisfaction evidence, and the independent migration 0007 manifest are implemented. The authorized retaining target uses 69 managed indexes and seven ledger records, preserving the original 57 definitions and six digests. Review and notification indexes remain deferred. See the [Phase 1 implementation and verification report](../verification/spec-0007-phase-1-implementation.md).
+
+This adds no payment/provider/refund HTTP route, gateway adapter, webhook verification, actual collection/refund, review credential or notification worker. Internal success evidence in tests is fictional and is not external payment verification. Existing required deposit rules still gate confirmation and service entry; historical satisfaction permits preserving completed visits after refunds but never substitutes for current funds when starting a visit. Phase 2 and Phase 3 require separate assignments. All existing production release gates remain open.

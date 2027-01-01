@@ -83,13 +83,13 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       throw new Error('Wrong test target');
     expect(
       await deployDatabaseIndexes(db, 'verify', 'availability-preflight'),
-    ).toEqual({ created: 0, verified: 57 });
+    ).toEqual({ created: 0, verified: 69 });
     ledger = await db
       .collection('databaseMigrations')
       .find()
       .sort({ migrationId: 1 })
       .toArray();
-    expect(ledger).toHaveLength(6);
+    expect(ledger).toHaveLength(7);
     const f = availabilityFixture();
     await db.collection('businesses').insertOne({
       ...f.business,
@@ -200,7 +200,7 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
       await db.collection('businesses').deleteOne({ _id: businessId });
       expect(
         await deployDatabaseIndexes(db, 'verify', 'availability-postflight'),
-      ).toEqual({ created: 0, verified: 57 });
+      ).toEqual({ created: 0, verified: 69 });
       expect(
         await db
           .collection('databaseMigrations')
