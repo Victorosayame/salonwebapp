@@ -1,6 +1,8 @@
 import ipaddr from 'ipaddr.js';
 
 const defaults = {
+  paymentInitialize: [10, 60],
+  paymentStatus: [30, 60],
   bookingHold: [10, 60],
   bookingCreate: [10, 60],
   bookingLookup: [30, 60],

@@ -68,6 +68,7 @@ describe('payment persistence foundation', () => {
         input({
           amountKobo: max,
           depositSnapshot: {
+            selection: 'REQUIRED',
             requiredKobo: max,
             optionalKobo: 0,
             requestedKobo: max,

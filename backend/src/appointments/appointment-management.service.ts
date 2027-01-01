@@ -848,6 +848,13 @@ export class AppointmentManagementService {
             : { displayName: resolved.profile.displayName },
           services: resolved.lines,
           startAt: start,
+          ...(row.depositExpiresAt && +start < +row.depositExpiresAt
+            ? {
+                depositExpiresAt: start,
+                depositReconcileAfter: start,
+                paymentVersion: row.paymentVersion + 1,
+              }
+            : {}),
           endAt: resolved.timing.endAt,
           occupiedStartAt: resolved.timing.occupiedStartAt,
           occupiedEndAt: resolved.timing.occupiedEndAt,

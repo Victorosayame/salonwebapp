@@ -1,5 +1,9 @@
 # SPEC 0007: Payments, Two Way Ratings, and Notifications
 
+## Current Phase 2A assignment (2027-01-01)
+
+The developer separately authorized Phase 2A after accepting Phase 1, including simulated provider integration, authoritative verification and safe deposit reconciliation. This supersedes the earlier Phase 1 only restrictions within that assigned scope. The developer also approved immutable nullable `payments.depositSnapshot.selection`, required for new online intents with `REQUIRED` or `INCLUDE_OPTIONAL`. No index, migration or backfill is needed. See the [Phase 2A report](../verification/spec-0007-phase-2-implementation.md) and [Phase 2B checklist](../verification/spec-0007-phase-2b-checklist.md). External provider requests remain prohibited in Phase 2A. Later phases require separate assignment.
+
 ## Stage A acceptance and Phase 1 authorization (2026-12-31)
 
 The developer explicitly accepted Stage A, policies D1 through D11 and the nineteen-index additive plan. The consolidated decision report in the conversation is the approval record. Phase 1 alone is authorized: payment/event/refund persistence, financial invariants, internal atomic counter foundations, deposit expiry persistence and migration 0007 (12 indexes, total 69; seven ledger records). Online collection, provider calls, actual payments/refunds, operational expiry, review implementation, notification workers and checkout UI remain deferred. Reviews add four indexes only in Phase 4; notifications add three only in Phase 5.
@@ -11,7 +15,7 @@ Review-only proof never grants appointment management or payment access. Missing
 All four SPEC 0004 production gates remain open. Dedicated retaining database authorization is limited to salon_test_002, using existing dedicated credentials and fixture-only cleanup. No production/development database access, new dependency, commit or push is authorized.
 
 **Date:** 2026-12-31
-**Status:** Stage A accepted; Phase 1 development complete and verified within its assigned persistence scope. Later phases not authorized.
+**Status:** Stage A and Phase 1 accepted. Phase 2A development complete and verified with simulated provider responses; external Phase 2B verification and later implementation phases remain deferred.
 **Architecture decision:** D1 through D11 and all nineteen additive index definitions explicitly approved; see acceptance record below.
 **Depends on:** SPEC 0002, SPEC 0003, SPEC 0004, SPEC 0005 and accepted SPEC 0006 backend scope.
 

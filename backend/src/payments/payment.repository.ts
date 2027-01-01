@@ -217,7 +217,7 @@ export class PaymentRepository {
     await payment.save({ session });
     return payment;
   }
-  private append(
+  append(
     payment: Payment,
     status: Payment['status'],
     operationState: Payment['operationState'],
@@ -246,6 +246,7 @@ export class PaymentRepository {
     refund: boolean,
     eventId: string,
     at: Date,
+    promote = false,
   ) {
     const appointment = await this.appointments
       .findOne({ businessId: context.businessId, _id: payment.appointmentId })
@@ -271,12 +272,24 @@ export class PaymentRepository {
       !appointment.depositSatisfiedAt &&
       appointment.depositRequiredKobo > 0 &&
       totals.netRetainedKobo >= appointment.depositRequiredKobo &&
-      !['CANCELLED', 'NO_SHOW'].includes(appointment.status)
+      !['CANCELLED', 'NO_SHOW'].includes(appointment.status) &&
+      payment.reconciliationReasonCode !== 'LATE_SUCCESS'
     ) {
       appointment.depositSatisfiedAt = at;
       appointment.depositSatisfiedEventId = eventId;
     }
     appointment.paymentVersion++;
+    if (
+      promote &&
+      appointment.status === 'PENDING_PAYMENT' &&
+      totals.netRetainedKobo >= appointment.depositRequiredKobo
+    ) {
+      appointment.status =
+        appointment.confirmationModeSnapshot === 'MANUAL'
+          ? 'PENDING'
+          : 'CONFIRMED';
+      appointment.depositReconcileAfter = null;
+    }
     appointment.eventVersion++;
     appointment.statusHistory.push({
       eventId,
@@ -304,6 +317,8 @@ export class PaymentRepository {
       verifiedAt: Date;
       providerPaidAt?: Date;
       providerTransactionId?: string;
+      allowDepositPromotion?: boolean;
+      reconciliationReasonCode?: string;
     },
     session: ClientSession,
   ) {
@@ -333,12 +348,15 @@ export class PaymentRepository {
     payment.providerPaidAt = evidence.providerPaidAt ?? null;
     payment.providerTransactionId = evidence.providerTransactionId ?? null;
     payment.activeDepositAttempt = false;
+    payment.reconciliationReasonCode =
+      evidence.reconciliationReasonCode ?? null;
     if (['CANCELLED', 'NO_SHOW'].includes(appointment.status))
       payment.reconciliationReasonCode = 'LATE_SUCCESS';
     else if (
+      payment.reconciliationReasonCode !== 'LATE_SUCCESS' &&
       safeTotal(appointment.paidKobo, payment.amountKobo) -
         appointment.refundedKobo >
-      appointment.subtotalKobo
+        appointment.subtotalKobo
     )
       payment.reconciliationReasonCode = 'OVERPAYMENT';
     const eventId = this.append(
@@ -355,6 +373,7 @@ export class PaymentRepository {
       false,
       eventId,
       evidence.verifiedAt,
+      evidence.allowDepositPromotion,
     );
     return payment;
   }

@@ -1,4 +1,5 @@
 import { parseBookingKeyring } from '../appointments/booking.crypto';
+import { parsePaymentConfig } from '../payments/payment.config';
 import mongoose from 'mongoose';
 import {
   DAY_MS,
@@ -70,6 +71,7 @@ export function validateEnvironment(values: Record<string, unknown>) {
 
   return {
     ...values,
+    PAYMENT_CONFIG: parsePaymentConfig(values, String(FRONTEND_ORIGIN)),
     BOOKING_KEYRING: parseBookingKeyring(
       values.GUEST_ACCESS_TOKEN_CURRENT_KID,
       values.GUEST_ACCESS_TOKEN_KEYS_JSON,

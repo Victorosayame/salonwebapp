@@ -103,6 +103,11 @@ export const PaymentSchema = new Schema(
     depositSnapshot: {
       type: new Schema(
         {
+          selection: {
+            type: String,
+            enum: ['REQUIRED', 'INCLUDE_OPTIONAL'],
+            default: null,
+          },
           requiredKobo: { type: Number, required: true, validate: kobo },
           optionalKobo: { type: Number, required: true, validate: kobo },
           requestedKobo: { type: Number, required: true, validate: kobo },
@@ -218,6 +223,16 @@ PaymentSchema.pre('validate', function () {
     fail('providerReference', 'Online scope is deposit only');
   if (!gateway && (!this.recordedByUserId || !this.recordedAt))
     fail('recordedByUserId', 'Manual evidence requires actor and time');
+  if (
+    this.isNew &&
+    gateway &&
+    this.kind === 'DEPOSIT' &&
+    !this.depositSnapshot?.selection
+  )
+    fail(
+      'depositSnapshot.selection',
+      'New online intents require a deposit selection',
+    );
   if (this.kind === 'REFUND' && (!this.reasonCode || !this.recordedByUserId))
     fail('reasonCode', 'Refund requires actor and reason');
   if (

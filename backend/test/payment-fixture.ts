@@ -32,6 +32,7 @@ export function paymentIntent(
       'TEST',
     ]),
     depositSnapshot: {
+      selection: 'REQUIRED',
       requiredKobo: 5000,
       optionalKobo: 0,
       requestedKobo: 5000,

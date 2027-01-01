@@ -188,6 +188,19 @@ if (process.env.AUTH_PERSISTENCE_REQUIRED === '1' && !uri)
         sessionId: authSession._id,
       };
     });
+    beforeEach(async () => {
+      if (!owner || !f) return;
+      // Each case starts with the valid recent proof its refund assertions require.
+      const now = new Date();
+      await connection.db!.collection('authSessions').updateOne(
+        {
+          _id: owner.sessionId,
+          businessId: f.businessId,
+          userId: owner.userId,
+        },
+        { $set: { reauthenticatedAt: now, mfaVerifiedAt: now } },
+      );
+    });
     afterAll(async () => {
       if (!connection) return;
       try {

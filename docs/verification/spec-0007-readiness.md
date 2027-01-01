@@ -504,3 +504,10 @@ Stage A and Phase 1 are authorized. Stop after the Phase 1 implementation report
 ## Phase 1 verified handoff
 
 The [Phase 1 implementation report](spec-0007-phase-1-implementation.md) records completed verification: 205 unit tests, 71 offline HTTP tests, sixteen payment retaining cases and 116 existing retaining appointment/authentication regressions. Migration 0007 is deployed only to the authorized salon_test_002 retaining target, with 69 managed definitions and seven records. All six original digests are preserved. TypeScript, ESLint, production builds and documentation checks passed. No Phase 2 work, external provider operation, commit or push is authorized by this handoff.
+
+
+## SPEC 0007 Phase 2A authorized increment (2027-01-01)
+
+The developer separately assigned Phase 2A after accepting Phase 1. This supersedes earlier Phase 1 only authorization statements for the assigned deposit integration, signature admission, authoritative verification and expiry reconciliation increment. External gateway requests remain prohibited in Phase 2A. The approved nullable immutable `payments.depositSnapshot.selection` records `REQUIRED` or `INCLUDE_OPTIONAL` on new online intents. Legacy selection is not inferred. No index, migration, backfill or dependency is added. The baseline remains 69 definitions and seven migration checksums.
+
+See the [Phase 2A report](spec-0007-phase-2-implementation.md) for implemented contracts and actual verification, and the [Phase 2B checklist](spec-0007-phase-2b-checklist.md) for separate external TEST setup. Refund execution, ratings, notification delivery and checkout frontend remain deferred. Production release gates remain open.

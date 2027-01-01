@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 import type { IncomingMessage } from 'node:http';
+import { raw } from 'express';
 import { authRequestId } from '../auth/auth.errors';
 
 function isAuthPath(request: IncomingMessage): boolean {
@@ -12,6 +13,8 @@ function isAuthPath(request: IncomingMessage): boolean {
 
 function spec0005InputCode(request: IncomingMessage): string | undefined {
   const path = request.url?.split('?', 1)[0] ?? '';
+  if (/^\/api\/v1\/payments(?:\/|$)/i.test(path))
+    return 'INVALID_PAYMENT_INPUT';
   if (
     /^\/api\/v1\/(?:public\/(?:appointment-holds|appointments)|admin\/appointments)(?:\/|$)/i.test(
       path,
@@ -53,11 +56,17 @@ export function configureHttpApplication(
     ],
     exposedHeaders: ['Retry-After', 'ETag'],
   });
+  app.use(
+    '/api/v1/payments/provider/webhook',
+    raw({ type: 'application/json', limit: '256kb', inflate: false }),
+  );
   app.useBodyParser('json', {
     limit: '8kb',
     type: (request: IncomingMessage) =>
       (isAuthPath(request) ||
-        spec0005InputCode(request) === 'INVALID_BOOKING_INPUT') &&
+        ['INVALID_BOOKING_INPUT', 'INVALID_PAYMENT_INPUT'].includes(
+          spec0005InputCode(request) ?? '',
+        )) &&
       /^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''),
   });
   app.useBodyParser('json');

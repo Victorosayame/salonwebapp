@@ -1,4 +1,5 @@
 import { BookingModule } from './appointments/booking.module';
+import { PaymentsModule } from './payments/payments.module';
 import { AvailabilityModule } from './appointments/availability.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -56,6 +57,7 @@ import { SchedulingModule } from './scheduling/scheduling.module';
     SchedulingModule,
     AvailabilityModule,
     BookingModule,
+    PaymentsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

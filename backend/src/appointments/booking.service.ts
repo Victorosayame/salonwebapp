@@ -38,6 +38,8 @@ import { AppointmentRepository } from './appointment.repository';
 import { ReservationSchema } from './reservation.schema';
 import { AppointmentSchema } from './appointment.schema';
 import { deriveTiming, initialStatus } from './appointment.domain';
+import { pendingDepositDeadline } from '../payments/payment.domain';
+import type { PaymentConfig } from '../payments/payment.config';
 import { resolveAvailabilityLine } from './availability.domain';
 import {
   bookingKey,
@@ -1209,6 +1211,24 @@ export class BookingService implements OnModuleInit {
               paidKobo: 0,
               refundedKobo: 0,
               paymentVersion: 0,
+              ...(this.config
+                .get<PaymentConfig | null>('PAYMENT_CONFIG')
+                ?.businessId.equals(business._id) && depositRequiredKobo > 0
+                ? {
+                    createdAt: now,
+                    depositExpiresAt: pendingDepositDeadline(
+                      now,
+                      intent.startAt,
+                      depositRequiredKobo,
+                    ),
+                    depositExpiryPolicySnapshot: { minutes: 15, version: 1 },
+                    depositReconcileAfter: pendingDepositDeadline(
+                      now,
+                      intent.startAt,
+                      depositRequiredKobo,
+                    ),
+                  }
+                : {}),
               eventVersion: 1,
               statusHistory: [
                 {
